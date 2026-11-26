@@ -1,5 +1,5 @@
 // Route GET /api/competencies/:id · one competency with the assessments whose questions use it
-// Route PATCH /api/competencies/:id · edit a competency (name, category, department, importance, required level,
+// Route PATCH /api/competencies/:id · edit a competency (name, category, department, default expected level,
 //   skill areas) or deactivate / reactivate it
 // =============================================================================
 // Used by: components/SMCompetencies.jsx (competency drawer)
@@ -53,7 +53,7 @@ export const PATCH = handle(async (req, { params }) => {
     if (b.departmentId != null) { const d = await db.department.findUnique({ where: { id: b.departmentId } }); if (!d || !d.active) throw badRequest('Pick an active department, or "All departments".', { fields: { departmentId: ['Inactive or not found.'] } }); }
     data.departmentId = b.departmentId ?? null;
   }
-  ['name', 'importance', 'requiredLevel', 'skillAreas', 'active'].forEach(k => { if (b[k] !== undefined) data[k] = b[k]; });
+  ['name', 'requiredLevel', 'skillAreas', 'active'].forEach(k => { if (b[k] !== undefined) data[k] = b[k]; });
   if (b.short !== undefined) data.short = b.short || (b.name || before.name).slice(0, 60);
   try {
     const c = await db.$transaction(async tx => {

@@ -14,17 +14,24 @@ const fr = (competencyId, average, attemptsIncluded = 1, assessmentId = 1) => ({
 
 // ===== TEST · Person results across assessments =====
 describe('person results', () => {
-  it('uses the cached final average and classifies the unrounded value', () => {
-    const r = personResults([fr(1, 4), fr(2, 3.999999), fr(3, 5), fr(4, 2.49)]);
-    expect(r[1]).toMatchObject({ competencyStatus: 'COMPETENT', gapStatus: 'MODERATE', attemptsIncluded: 1 });
-    expect(r[2]).toMatchObject({ competencyStatus: 'NOT_COMPETENT', gapStatus: 'MODERATE' });
+  it('rounds the cached final average to a whole rating and classifies that rating', () => {
+    const r = personResults([fr(1, 4), fr(2, 3.4), fr(3, 5), fr(4, 2.49)]);
+    expect(r[1]).toMatchObject({ average: 4, competencyStatus: 'COMPETENT', gapStatus: 'MODERATE', attemptsIncluded: 1 });
+    expect(r[2]).toMatchObject({ average: 3, competencyStatus: 'NOT_COMPETENT', gapStatus: 'MODERATE' });
     expect(r[3]).toMatchObject({ competencyStatus: 'PROFICIENT', gapStatus: 'NONE', gap: 0 });
-    expect(r[4]).toMatchObject({ competencyStatus: 'NOT_COMPETENT', gapStatus: 'CRITICAL' });
+    expect(r[4]).toMatchObject({ average: 2, competencyStatus: 'NOT_COMPETENT', gapStatus: 'CRITICAL' });
+  });
+  it('leaves out skills that are not relevant to the role and uses the role\'s expected level', () => {
+    const applies = cid => ({ 1: { relevant: true, expectedLevel: 3, importance: 4 }, 2: { relevant: false, expectedLevel: 5, importance: 1 } })[cid];
+    const r = personResults([fr(1, 3), fr(2, 0)], undefined, applies);
+    expect(Object.keys(r)).toEqual(['1']); // skill 2 is not relevant: no rating, no gap, no penalty
+    expect(r[1]).toMatchObject({ average: 3, expectedLevel: 3, importance: 4, gapStatus: 'NONE', gap: 0 });
+    expect(resultCounts(r)).toMatchObject({ assessed: 1, critical: 0, overall: 3 });
   });
   it('combines assessments as the average of every completed attempt (weighted by attempts)', () => {
-    // assessment 1: attempts 3, 5 (avg 4, 2 attempts); assessment 2: attempt 5 -> (3 + 5 + 5) / 3 = 4.33
+    // assessment 1: attempts 3, 5 (avg 4, 2 attempts); assessment 2: attempt 5 -> (3 + 5 + 5) / 3 = 4.33 -> rating 4
     const r = personResults([fr(7, 4, 2, 1), fr(7, 5, 1, 2)]);
-    expect(r[7].average).toBeCloseTo(13 / 3, 9);
+    expect(r[7].average).toBe(4);
     expect(r[7].attemptsIncluded).toBe(3);
     expect(r[7].assessments).toEqual([1, 2]);
   });
@@ -38,7 +45,7 @@ describe('person results', () => {
   it('counts statuses and the overall average', () => {
     const c = resultCounts(personResults([fr(1, 5), fr(2, 4), fr(3, 2)]));
     expect(c).toMatchObject({ assessed: 3, critical: 1, moderate: 1, none: 1, notCompetent: 1, competent: 1, proficient: 1 });
-    expect(c.overall).toBeCloseTo(11 / 3, 9);
+    expect(c.overall).toBe(4); // (5 + 4 + 2) / 3 = 3.67 -> 4
   });
 });
 
@@ -61,7 +68,7 @@ describe('group averages', () => {
   it('summarises the group', () => {
     const g = groupSummary(people);
     expect(g).toMatchObject({ people: 3, peopleAssessed: 2, peopleWithCritical: 1, peopleAllProficient: 0 });
-    expect(g.results.overall).toBeCloseTo((5 + 2 + 3) / 3, 9);
+    expect(g.results.overall).toBe(3); // (5 + 2 + 3) / 3 = 3.33 -> 3
   });
 });
 
@@ -121,7 +128,7 @@ describe('assignment cover (same rules as lib/server/assigned.js)', () => {
 // ===== TEST · Filters & ranking =====
 describe('filters and ranking', () => {
   const p = (name, results, status = 'COMPLETED') => ({ name, staffNo: 'S-' + name, department: 'IT', status, results: personResults(results), counts: resultCounts(personResults(results)) });
-  const a = p('Ama', [fr(1, 2), fr(2, 5)]), b = p('Kofi', [fr(1, 4.5)], 'OVERDUE'), c = p('Efua', [], 'NOT_STARTED');
+  const a = p('Ama', [fr(1, 2), fr(2, 4)]), b = p('Kofi', [fr(1, 4.4)], 'OVERDUE'), c = p('Efua', [], 'NOT_STARTED');
   it('gap, status and search filters', () => {
     expect([a, b, c].filter(x => matchesFilters(x, { gap: 'CRITICAL' })).map(x => x.name)).toEqual(['Ama']);
     expect([a, b, c].filter(x => matchesFilters(x, { gap: 'NONE', competencyId: 1 })).map(x => x.name)).toEqual([]);

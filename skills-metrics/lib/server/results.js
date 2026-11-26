@@ -32,7 +32,8 @@ import { ApiError } from './http';
 import { audit } from './audit';
 import { notify, accountsForStaff, fmtDate } from './notify';
 import { assessmentsForStaff, assignmentFor, attemptsUsed, attemptsCompleted, progressStatus, resultsReleased, PROGRESS_LABEL } from './assigned';
-import { scoreAttempt, summarize, gapValue, COUNTED_STATUSES, DEFAULT_CONFIG } from '../scoring';
+import { scoreAttempt, summarize, gapValue, gapStatus, competencyStatus, wholeRating, meanRating, COUNTED_STATUSES, DEFAULT_CONFIG } from '../scoring';
+import { resolverFor } from './importance';
 
 // ===== RESULTS · Marking answers =====
 // Chosen option ids for a stored response: optionId for single choice / true-false, the JSON list for multiple choice.
@@ -344,21 +345,31 @@ export async function submitAttempt({ ctx, attemptId, ip }) {
 }
 
 // ===== RESULTS · Results for the participant =====
-// Final average per competency (from FinalCompetencyResult) and each completed attempt's score per competency.
+// Final rating per competency (from FinalCompetencyResult) and each completed attempt's score per competency.
+// Statuses are worked out again here (not read from the stored snapshot) so they follow the person's CURRENT role:
+// only skills relevant to their role are listed and counted, gaps use the role's expected level, and every number
+// is a whole number. Skills that are not relevant are listed separately in notRelevant, never counted.
 export async function resultsFor(tx, staffId, assessmentId) {
-  const [finals, attempts] = await Promise.all([
+  const [finals, attempts, staff, { cfg }] = await Promise.all([
     tx.finalCompetencyResult.findMany({ where: { staffId, assessmentId }, include: { competency: { select: { id: true, code: true, name: true, short: true } }, scoringConfig: true } }),
     tx.attempt.findMany({ where: { staffId, assessmentId, status: { in: [...COUNTED_STATUSES] } }, orderBy: { attemptNo: 'asc' }, include: { results: true } }),
+    tx.staffRecord.findUnique({ where: { id: staffId }, select: { id: true, departmentId: true, gradeId: true } }),
+    activeConfig(tx),
   ]);
-  const rows = finals.map(f => {
-    const avg = Number(f.average), cfg = { requiredLevel: Number(f.scoringConfig.requiredLevel) };
-    return { competencyId: f.competencyId, code: f.competency.code, name: f.competency.name, short: f.competency.short, average: avg, attemptsIncluded: f.attemptsIncluded, competencyStatus: f.competencyStatus, gapStatus: f.gapStatus, gap: gapValue(avg, { ...DEFAULT_CONFIG, ...cfg }) };
+  const appliesTo = await resolverFor(staff ? [staff] : [], finals.map(f => f.competencyId), tx);
+  const applies = cid => (staff ? appliesTo(staff, cid) : { relevant: true, expectedLevel: wholeRating(cfg.requiredLevel), importance: null });
+  const all = finals.map(f => {
+    const avg = wholeRating(Number(f.average)), imp = applies(f.competencyId);
+    return { competencyId: f.competencyId, code: f.competency.code, name: f.competency.name, short: f.competency.short, average: avg, expectedLevel: imp.expectedLevel, importance: imp.importance, relevant: imp.relevant,
+      attemptsIncluded: f.attemptsIncluded, competencyStatus: competencyStatus(avg, cfg), gapStatus: gapStatus(avg, cfg, imp.expectedLevel), gap: gapValue(avg, cfg, imp.expectedLevel) };
   }).sort((a, b) => a.name.localeCompare(b.name));
+  const rows = all.filter(r => r.relevant);
   return {
     competencies: rows,
-    attempts: attempts.map(a => ({ id: a.id, attemptNo: a.attemptNo, completedAt: a.completedAt, scores: Object.fromEntries(a.results.map(r => [r.competencyId, Number(r.score)])) })),
-    // Separately labelled: the plain mean of the competency averages (no weighting). Never replaces a competency result.
-    overall: rows.length ? rows.reduce((s, r) => s + r.average, 0) / rows.length : null,
+    notRelevant: all.filter(r => !r.relevant).map(r => ({ competencyId: r.competencyId, name: r.name, average: r.average })),
+    attempts: attempts.map(a => ({ id: a.id, attemptNo: a.attemptNo, completedAt: a.completedAt, scores: Object.fromEntries(a.results.map(r => [r.competencyId, wholeRating(Number(r.score))])) })),
+    // Separately labelled: the whole-number mean of the relevant competency ratings. Never replaces a competency result.
+    overall: meanRating(rows.map(r => r.average)),
   };
 }
 // Wording for "results not released yet".

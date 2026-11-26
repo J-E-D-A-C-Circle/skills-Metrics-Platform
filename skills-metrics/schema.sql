@@ -233,6 +233,28 @@ CREATE TABLE IF NOT EXISTS `Competency` (
     CONSTRAINT `Competency_departmentId_fkey` FOREIGN KEY (`departmentId`) REFERENCES `Department` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `SkillImportance` (
+    `id` INT NOT NULL AUTO_INCREMENT,
+    `competencyId` INT NOT NULL,
+    `departmentId` INT NOT NULL,
+    `gradeId` INT NULL,
+    `staffId` INT NULL,
+    `importance` INT NOT NULL,
+    `expectedLevel` INT NOT NULL,
+    `updatedById` INT NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (`id`),
+    INDEX `SkillImportance_departmentId_gradeId_idx` (`departmentId`, `gradeId`),
+    INDEX `SkillImportance_staffId_idx` (`staffId`),
+    INDEX `SkillImportance_competencyId_idx` (`competencyId`),
+    CONSTRAINT `SkillImportance_competencyId_fkey` FOREIGN KEY (`competencyId`) REFERENCES `Competency` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `SkillImportance_departmentId_fkey` FOREIGN KEY (`departmentId`) REFERENCES `Department` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `SkillImportance_gradeId_fkey` FOREIGN KEY (`gradeId`) REFERENCES `Grade` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `SkillImportance_staffId_fkey` FOREIGN KEY (`staffId`) REFERENCES `StaffRecord` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT `SkillImportance_updatedById_fkey` FOREIGN KEY (`updatedById`) REFERENCES `Account` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `Assessment` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `title` VARCHAR(191) NOT NULL,

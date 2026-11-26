@@ -31,9 +31,9 @@ export function ProfileKpis({ p }) {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: '12px' }}>
       <KpiTile label="Competencies assessed" value={c.assessed} sub={c.assessed ? c.competent + c.proficient + ' Competent or better' : 'No results yet'} />
       <KpiTile label="Overall average" value={c.overallDisplay} sub="mean of competency final averages" />
-      <KpiTile label="Critical Gaps" value={c.critical} sub="below 2.50" subColor={c.critical ? '#b91c1c' : undefined} />
-      <KpiTile label="Moderate Gaps" value={c.moderate} sub="2.50 to 4.99" />
-      <KpiTile label="Proficient (No Gap)" value={c.proficient} sub="final average 5.00" subColor={c.proficient ? '#15803d' : undefined} />
+      <KpiTile label="Critical Gaps" value={c.critical} sub="3+ below expected level" subColor={c.critical ? '#b91c1c' : undefined} />
+      <KpiTile label="Moderate Gaps" value={c.moderate} sub="1–2 below expected level" />
+      <KpiTile label="Proficient (No Gap)" value={c.proficient} sub="rating of 5" subColor={c.proficient ? '#15803d' : undefined} />
       <KpiTile label="Assessments completed" value={done.completed + ' / ' + done.assigned} sub={done.overdue ? done.overdue + ' overdue' : done.outstanding + ' outstanding'} subColor={done.overdue ? '#b91c1c' : undefined} />
     </div>
   );
@@ -45,12 +45,13 @@ export function ResultsTable({ results, empty }) {
   if (!results.length) return empty || <EmptyState icon="icon-chart-column" title="No competency results yet" text="Results appear once an assessment is completed (and released)." />;
   return <DataTable minWidth={760} rowKey={r => r.competency.id} rows={results} columns={[
     { key: 'name', label: 'Competency', render: r => <div><div style={{ fontWeight: 600 }}>{r.competency.name}</div><div style={{ fontSize: '11.5px', color: '#6b7280' }}>{[r.competency.category, r.competency.group].filter(Boolean).join(' · ')}</div></div> },
-    { key: 'avg', label: 'Final average', render: r => <div style={{ minWidth: '130px' }}><Avg value={r.average} /><span style={{ fontSize: '11.5px', color: '#6b7280' }}> / 5</span>
+    { key: 'avg', label: 'Rating', render: r => <div style={{ minWidth: '130px' }}><Avg value={r.average} /><span style={{ fontSize: '11.5px', color: '#6b7280' }}> / 5</span>
       <div style={{ height: '6px', borderRadius: '999px', background: '#eef0f3', marginTop: '4px', overflow: 'hidden' }}><div style={{ width: (r.average / 5 * 100) + '%', height: '100%', background: GAP_COLOURS[r.gapStatus][1] }}></div></div></div> },
     { key: 'n', label: 'Attempts included', align: 'center', render: r => r.attemptsIncluded },
     { key: 'cs', label: 'Competency status', render: r => <CompetencyBadge status={r.competencyStatus} /> },
     { key: 'gs', label: 'Gap status', render: r => <GapStatusBadge gap={r.gapStatus} /> },
-    { key: 'gap', label: 'Gap to 5.00', align: 'center', render: r => <span style={{ font: "600 12.5px 'JetBrains Mono',monospace" }}>{formatAverage(r.gap)}</span> },
+    { key: 'exp', label: 'Expected for role', align: 'center', render: r => <span style={{ font: "600 12.5px 'JetBrains Mono',monospace" }}>{r.expectedLevel ?? '—'}</span> },
+    { key: 'gap', label: 'Gap', align: 'center', render: r => <span style={{ font: "600 12.5px 'JetBrains Mono',monospace" }}>{formatAverage(r.gap)}</span> },
   ]} />;
 }
 
@@ -59,7 +60,7 @@ export function ResultsTable({ results, empty }) {
 export function DevelopmentList({ results }) {
   const list = results.filter(r => r.gapStatus !== 'NONE').sort((a, b) => (a.gapStatus === b.gapStatus ? 0 : a.gapStatus === 'CRITICAL' ? -1 : 1) || a.average - b.average);
   if (!results.length) return <EmptyState icon="icon-target" title="Nothing to prioritise yet" text="Development priorities come from completed assessments." />;
-  if (!list.length) return <EmptyState icon="icon-award" title="No gaps" text="Every assessed competency is at the required level of 5.00." />;
+  if (!list.length) return <EmptyState icon="icon-award" title="No gaps" text="Every relevant skill assessed is at the expected level for this person's role." />;
   return <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>{list.slice(0, 8).map((r, i) =>
     <div key={r.competency.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
       <span style={{ width: '22px', height: '22px', borderRadius: '50%', background: '#f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'center', font: '600 11px Inter,sans-serif', flex: 'none' }}>{i + 1}</span>

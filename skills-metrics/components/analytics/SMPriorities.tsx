@@ -56,10 +56,10 @@ function AllNeeds({ d, S }) {
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '12px' }}>
       <KpiTile label="Competencies needing development" value={list.length} sub={d.noGap.length + ' with no gaps'} />
       <KpiTile label="People needing development" value={d.peopleNeeding} sub={'of ' + d.people + ' staff in scope'} />
-      <KpiTile label="Critical Gap results" value={list.reduce((s, x) => s + x.critical, 0)} subColor="#b91c1c" sub="final average below 2.50" />
-      <KpiTile label="Moderate Gap results" value={list.reduce((s, x) => s + x.moderate, 0)} sub="final average 2.50 to 4.99" />
+      <KpiTile label="Critical Gap results" value={list.reduce((s, x) => s + x.critical, 0)} subColor="#b91c1c" sub="3 or more below the expected level" />
+      <KpiTile label="Moderate Gap results" value={list.reduce((s, x) => s + x.moderate, 0)} sub="1 or 2 below the expected level" />
     </div>
-    {!list.length ? <Card><EmptyState icon="icon-award" title={d.noGap.length ? 'No development gaps' : 'No results yet'} text={d.noGap.length ? 'Everyone assessed is at the required level of 5.00 in every competency.' : 'Priorities appear once people in your scope complete assessments.'} /></Card>
+    {!list.length ? <Card><EmptyState icon="icon-award" title={d.noGap.length ? 'No development gaps' : 'No results yet'} text={d.noGap.length ? 'Everyone assessed meets the expected level for their role in every relevant skill.' : 'Priorities appear once people in your scope complete assessments.'} /></Card>
       : list.map(c => <CompetencyCard key={c.competencyId} c={c} S={S} />)}
   </>;
 }

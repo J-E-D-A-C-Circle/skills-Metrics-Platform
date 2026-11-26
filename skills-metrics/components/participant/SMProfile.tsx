@@ -135,7 +135,7 @@ function SkillsTab({ p, go }) {
     {p.pendingRelease ? <div style={{ fontSize: '13px', color: '#92400e', background: '#fef3c7', borderRadius: '12px', padding: '10px 14px' }}><i className="icon-clock" style={{ marginRight: '6px' }}></i>{p.pendingRelease} completed assessment{p.pendingRelease === 1 ? ' is' : 's are'} waiting for results to be released.</div> : null}
     <ProfileKpis p={p} />
     {p.results.length ? <Card title="Development priorities" sub="Critical Gaps first, then Moderate Gaps"><DevelopmentList results={p.results} /></Card> : null}
-    <Card title="My competency results" sub="Final average = the average of all your completed attempts · Competent from 4.00 · Proficient at 5.00" flush>
+    <Card title="My competency results" sub="Rating = the average of all your completed attempts, as a whole number · only skills relevant to your role · Competent from 4 · Proficient at 5" flush>
       <ResultsTable results={p.results} empty={<EmptyState icon="icon-chart-column" title="No results yet" text="Complete an assigned assessment to see your results here." action={<Btn kind="primary" onClick={() => go('assessments')}>Go to My Assessments</Btn>} />} />
     </Card>
   </>;

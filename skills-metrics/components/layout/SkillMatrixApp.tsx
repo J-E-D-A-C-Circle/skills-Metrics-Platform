@@ -22,6 +22,7 @@ import SMPriorities from '../analytics/SMPriorities';
 import SMStaffProfile from '../analytics/SMStaffProfile';
 import SMReports from '../analytics/SMReports';
 import SMCompetencies from '../admin/SMCompetencies';
+import SMImportance from '../admin/SMImportance';
 import SMOrganisation from '../admin/SMOrganisation';
 import SMContent from '../admin/SMContent';
 import SMAssignments from '../admin/SMAssignments';
@@ -273,6 +274,7 @@ const NAV = [
     { label: 'Reports', icon: 'icon-file-spreadsheet', key: 'reports', roles: ['admin'] }] },
   { label: 'Administration', items: [
     { label: 'Organisation', icon: 'icon-building-2', key: 'organisation', roles: ['admin'] },
+    { label: 'Role Skill Importance', icon: 'icon-list-checks', key: 'importance', roles: ['admin', 'manager'] },
     { label: 'Competency Framework', icon: 'icon-network', key: 'framework', roles: ['admin', 'creator'] }] },
 ];
 // Pages opened from the sidebar footer instead of the menu (Settings holds User Management).
@@ -302,7 +304,7 @@ const profileTabs = role => ['account', ...(role === 'admin' ? [] : ['skills', '
 // ===== ROUTER · View groups (GROUP) =====
 // Maps each view to the page component that draws it (pAssess, pTeam, pAnalytics ... in PAGE ROUTER below).
 const GROUP = { assessments: 'assess', evidence: 'assess', 'staff-evals': 'team', feedback: 'team', approvals: 'team', dashboard: 'analytics', departments: 'analytics', topneeds: 'training', heatmap: 'analytics', reports: 'reports', schedules: 'reports',
-  training: 'training', framework: 'framework', library: 'framework', targets: 'framework', ratings: 'system', cycles: 'cycles', users: 'system', help: 'system', report: 'report',
+  training: 'training', framework: 'framework', importance: 'importance', library: 'framework', targets: 'framework', ratings: 'system', cycles: 'cycles', users: 'system', help: 'system', report: 'report',
   settings: 'settings', scoring: 'settings', 'notif-templates': 'settings', audit: 'settings', tickets: 'tickets',
   'org-staff': 'org', 'org-departments': 'org', 'org-grades': 'org', 'org-stations': 'org', 'org-supervisors': 'org' };
 // ===== ROUTER · Old URL redirects (REDIRECT) =====
@@ -556,7 +558,7 @@ class SkillMatrixApp extends React.Component {
       pTake: s.page === 'take', pSignin: s.page === 'signin', shell: s.page !== 'take' && s.page !== 'signin', pForms: s.page === 'forms',
       onSignedIn: u => { SIGNED_IN = u; try { localStorage.setItem('skm-me', u.username); } catch (e) {} this.setState({ me: u, authChecked: true, roleOverride: ROLE_KEY[u.role] || 'staff' }, () => { this.onAvatarStorage && this.onAvatarStorage(); this.startNotifs(); this.go('home'); }); },
       // Which page component shows, chosen by the view group (see PAGE ROUTER in render).
-      pHome: s.page === 'home', pProfile: s.page === 'profile', pAssess: grp === 'assess', pTeam: grp === 'team', pAnalytics: grp === 'analytics', pTraining: grp === 'training', pFramework: grp === 'framework', pCycles: grp === 'cycles', pSystem: grp === 'system', pReport: grp === 'report',
+      pHome: s.page === 'home', pProfile: s.page === 'profile', pAssess: grp === 'assess', pTeam: grp === 'team', pAnalytics: grp === 'analytics', pTraining: grp === 'training', pFramework: grp === 'framework', pImportance: grp === 'importance', pCycles: grp === 'cycles', pSystem: grp === 'system', pReport: grp === 'report',
       pReports: grp === 'reports', pOrg: grp === 'org', pSettings: grp === 'settings', pTickets: grp === 'tickets', me: s.me, toast: this.flashToast, toastText: s.toastText,
       // ===== HEADER · Title & role label =====
       compact, notCompact: !compact, wideHeader: vw >= 760,
@@ -798,6 +800,7 @@ class SkillMatrixApp extends React.Component {
                 {(__v.pTraining) ? (<SMPriorities key={__v.view} {...S} view={__v.view} />) : null}
                 {(__v.pReports) ? (<SMReports {...S} />) : null}
                 {(__v.pFramework) ? (<SMCompetencies {...S} />) : null}
+                {(__v.pImportance) ? (<SMImportance {...S} />) : null}
                 {(__v.pOrg) ? (<SMOrganisation key={__v.view} {...S} view={__v.view} />) : null}
                 {(__v.pCycles) ? (<SMAssignments {...S} />) : null}
                 {(__v.pForms) ? (<SMContent {...S} />) : null}

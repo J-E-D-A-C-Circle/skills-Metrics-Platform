@@ -149,7 +149,7 @@ export default function SMTeamResults({ me, go, vw, toast }) {
           </span>
         </div> : null}
       </Card>
-      {vw < 720 ? null : <div style={{ fontSize: '12px', color: '#6b7280' }}>Final average = the average of every completed attempt for that competency (two decimals; the unrounded value decides the status). Competent from 4.00, Proficient at 5.00. Critical Gap below 2.50, Moderate Gap 2.50–4.99, No Gap at 5.00. “Not assessed” is never counted as 0.</div>}
+      {vw < 720 ? null : <div style={{ fontSize: '12px', color: '#6b7280' }}>Rating = the average of every completed attempt for that skill, rounded to a whole number (0–5). Only skills relevant to each person's role are shown. Competent from 4, Proficient at 5. Gaps are measured against the expected level for the person's role: No Gap at or above it, Moderate Gap 1–2 below, Critical Gap 3 or more below. “Not assessed” is never counted as 0.</div>}
     </Page>
   );
 }

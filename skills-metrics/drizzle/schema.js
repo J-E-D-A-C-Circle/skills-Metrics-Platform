@@ -214,6 +214,8 @@ export const competencies = mysqlTable('Competency', {
   short: varchar('short', { length: 191 }).notNull(),
   categoryId: int('categoryId').notNull().references(() => competencyCategories.id),
   departmentId: int('departmentId').references(() => departments.id),
+  // OFF since Nov 2026: the old organisation-wide "current importance". Kept only so old rows still load; never read
+  // by ratings, gaps or dashboards. Importance now comes from SkillImportance (per role / person).
   importance: int('importance').default(4).notNull(),
   requiredLevel: decimal('requiredLevel', { precision: 4, scale: 2 }).default('5.00').notNull(),
   skillAreas: json('skillAreas'),
@@ -221,6 +223,27 @@ export const competencies = mysqlTable('Competency', {
   createdAt: timestamp('createdAt', { fsp: 3 }).defaultNow().notNull(),
   updatedAt: timestamp('updatedAt', { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
 });
+
+// Role-based skill importance, set by Heads of Department (lib/importance.js). One row per competency for either a
+// whole department (gradeId and staffId null), a role = department + grade (gradeId set) or one person (staffId set).
+// importance 1..5 (1 = Not Important = not relevant to the role); expectedLevel = whole-number level the role needs.
+// Uniqueness of (competency, department, grade, staff) is enforced by lib/server/importance.js (MySQL lets NULLs repeat).
+export const skillImportances = mysqlTable('SkillImportance', {
+  id: int('id').autoincrement().primaryKey(),
+  competencyId: int('competencyId').notNull().references(() => competencies.id),
+  departmentId: int('departmentId').notNull().references(() => departments.id),
+  gradeId: int('gradeId').references(() => grades.id),
+  staffId: int('staffId').references(() => staffRecords.id),
+  importance: int('importance').notNull(),
+  expectedLevel: int('expectedLevel').notNull(),
+  updatedById: int('updatedById').references(() => accounts.id),
+  createdAt: timestamp('createdAt', { fsp: 3 }).defaultNow().notNull(),
+  updatedAt: timestamp('updatedAt', { fsp: 3 }).defaultNow().onUpdateNow().notNull(),
+}, (table) => [
+  index('SkillImportance_departmentId_gradeId_idx').on(table.departmentId, table.gradeId),
+  index('SkillImportance_staffId_idx').on(table.staffId),
+  index('SkillImportance_competencyId_idx').on(table.competencyId),
+]);
 
 // ===== 5. ASSESSMENTS & VERSIONS =====
 
@@ -783,4 +806,11 @@ export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
 
 export const systemSettingsRelations = relations(systemSettings, ({ one }) => ({
   updatedBy: one(accounts, { fields: [systemSettings.updatedById], references: [accounts.id] }),
+}));
+
+export const skillImportancesRelations = relations(skillImportances, ({ one }) => ({
+  competency: one(competencies, { fields: [skillImportances.competencyId], references: [competencies.id] }),
+  department: one(departments, { fields: [skillImportances.departmentId], references: [departments.id] }),
+  grade: one(grades, { fields: [skillImportances.gradeId], references: [grades.id] }),
+  staff: one(staffRecords, { fields: [skillImportances.staffId], references: [staffRecords.id] }),
 }));

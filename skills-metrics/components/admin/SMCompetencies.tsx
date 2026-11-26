@@ -4,7 +4,7 @@
 // Screen / URL: /framework
 // Who sees it: users with "View framework" (framework.view, e.g. Administrators and Assessment Creators); adding and
 //   editing competencies and categories needs "Edit competencies" (framework.competencies). The server checks both.
-// Used by: components/SkillMatrixApp.jsx (PAGE ROUTER, pFramework)   Depends on: ./smUI, ./smApi, lib/scoring.js (IMPORTANCE, scoreColours), /api/competencies/**
+// Used by: components/SkillMatrixApp.jsx (PAGE ROUTER, pFramework)   Depends on: ./smUI, ./smApi, lib/scoring.js (scoreColours), /api/competencies/**
 // Sections (search for these markers): FRAMEWORK · Constants, FRAMEWORK · Page, FRAMEWORK · Category groups,
 //   FRAMEWORK · Competency row, FRAMEWORK · Competency drawer, FRAMEWORK · Competency form, FRAMEWORK · Category dialog
 // Deactivating a competency or category only stops it being used for new content; saved results never change.
@@ -12,19 +12,16 @@
 import React, { useMemo, useState } from 'react';
 import { Page, PageHeader, Card, Btn, Sel, Search, Field, Toggle, Badge, Confirm, EmptyState, Drawer, INPUT, LABEL, KpiTile, Spinner } from '@/components/shared/smUI';
 import { api, qs, useLoad, fmtDate } from '@/components/shared/smApi';
-import { IMPORTANCE, scoreColours } from '@/lib/scoring';
+import { scoreColours } from '@/lib/scoring';
 
 // ===== FRAMEWORK · Constants =====
-// Importance 1-5 (the DVLA assessment tools' scale, from lib/scoring.js), shown with a text label as well as a colour.
-const IMP = IMPORTANCE;
 const MONO = { font: "600 12px 'JetBrains Mono',monospace", color: '#6b7280' };
 const SUB = { fontSize: '11.5px', color: '#6b7280', marginTop: '3px', lineHeight: 1.45 };
 const ERR = { fontSize: '12.5px', color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', padding: '8px 10px' };
 const NOTE = { fontSize: '12.5px', color: '#374151', background: '#f0f7f2', border: '1px solid #cfe6d7', borderRadius: '10px', padding: '8px 10px', lineHeight: 1.5 };
 const GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: '12px' };
-const ImpBadge = ({ n }) => IMP[n] ? <Badge bg={IMP[n].bg} fg={IMP[n].fg} style={{ borderRadius: '6px' }}>Importance {n} · {IMP[n].label}</Badge> : null;
 // Required level as a small chip in the 0-5 score colour for that level (the number carries the meaning).
-const LevelChip = ({ n, suffix }) => { const c = scoreColours(n); return <Badge bg={c[1]} fg={c[2]} style={{ borderRadius: '6px', fontFamily: "'JetBrains Mono',monospace" }}>{n.toFixed(2)}{suffix || ''}</Badge>; };
+const LevelChip = ({ n, suffix }) => { const c = scoreColours(n); return <Badge bg={c[1]} fg={c[2]} style={{ borderRadius: '6px', fontFamily: "'JetBrains Mono',monospace" }}>{Math.round(n)}{suffix || ''}</Badge>; };
 const Off = () => <Badge bg="#f3f4f6" fg="#4b5563"><i className="icon-circle-pause" style={{ fontSize: '11px' }}></i>Inactive</Badge>;
 const catName = c => (c ? c.name + ' · ' + c.group : '—');
 const FieldErr = ({ e }) => (e ? <span style={{ font: '400 11.5px Inter,sans-serif', letterSpacing: 0, color: '#b91c1c' }}>{[].concat(e)[0]}</span> : null);
@@ -114,7 +111,6 @@ function CompRow({ c, dept, onOpen }) {
         {c.skillAreas.length ? <span style={{ ...SUB, display: 'block' }}>Skill areas: {c.skillAreas.join(' · ')}</span> : null}
       </span>
       <Badge bg={c.departmentId ? '#eef2ff' : '#e6f2ea'} fg={c.departmentId ? '#3730a3' : '#0d3b2a'}>{c.departmentId ? 'Technical · ' + (dept || 'Department') : 'General Skills'}</Badge>
-      <ImpBadge n={c.importance} />
       <span style={{ fontSize: '12px', color: '#374151', width: '118px', display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' }}>Required <LevelChip n={c.requiredLevel} /></span>
       <span style={{ fontSize: '11.5px', color: '#9ca3af', width: '96px' }}>{c.questions} questions</span>
       {!c.active ? <Off /> : null}
@@ -150,7 +146,7 @@ function CompDrawer({ open, setOpen, data, mayEdit, toast, onChanged }) {
           {err ? <div style={ERR}>{err}</div> : null}
           {!c.active ? <div style={NOTE}>This competency is inactive: it is not offered for new questions. Results already saved for it are kept unchanged.</div> : null}
           <div style={GRID}>
-            {[['Short name', c.short], ['Department', dept], ['Importance', <ImpBadge n={c.importance} />], ['Required level', <LevelChip n={c.requiredLevel} suffix=" of 5" />],
+            {[['Short name', c.short], ['Department', dept], ['Importance', 'Set per role by the Head of Department (Role Skill Importance)'], ['Default expected level', <LevelChip n={c.requiredLevel} suffix=" of 5" />],
               ['Questions mapped', c.questions], ['Results recorded', c.finalResults ? c.finalResults + ' staff results' : 'None yet'], ['Last changed', fmtDate(c.updatedAt)]].map(([k, v]) =>
               <div key={k}><div style={LABEL}>{k.toUpperCase()}</div><div style={{ fontSize: '13.5px', marginTop: '4px' }}>{v}</div></div>)}
           </div>
@@ -170,8 +166,8 @@ function CompDrawer({ open, setOpen, data, mayEdit, toast, onChanged }) {
 
 // ===== FRAMEWORK · Competency form =====
 function CompForm({ row, loading, data, presetCategory, onClose, onSaved }) {
-  const init = r => r ? { code: r.code, name: r.name, short: r.short || '', categoryId: String(r.categoryId), departmentId: r.departmentId ? String(r.departmentId) : '', importance: String(r.importance), requiredLevel: String(r.requiredLevel), skillAreas: r.skillAreas.join('\n') }
-    : { code: '', name: '', short: '', categoryId: presetCategory ? String(presetCategory) : '', departmentId: '', importance: '4', requiredLevel: '5', skillAreas: '' };
+  const init = r => r ? { code: r.code, name: r.name, short: r.short || '', categoryId: String(r.categoryId), departmentId: r.departmentId ? String(r.departmentId) : '', requiredLevel: String(Math.round(Number(r.requiredLevel))), skillAreas: r.skillAreas.join('\n') }
+    : { code: '', name: '', short: '', categoryId: presetCategory ? String(presetCategory) : '', departmentId: '', requiredLevel: '5', skillAreas: '' };
   const [v, setV] = useState(init(row));
   const [errs, setErrs] = useState({});
   const [err, setErr] = useState('');
@@ -186,10 +182,10 @@ function CompForm({ row, loading, data, presetCategory, onClose, onSaved }) {
     const lvl = Number(v.requiredLevel);
     if (v.name.trim().length < 2) { setErrs({ name: 'Enter the competency name.' }); return; }
     if (!v.categoryId) { setErrs({ categoryId: 'Pick a category.' }); return; }
-    if (!(lvl >= 0 && lvl <= 5)) { setErrs({ requiredLevel: 'Use a number from 0 to 5.' }); return; }
+    if (!(Number.isInteger(lvl) && lvl >= 1 && lvl <= 5)) { setErrs({ requiredLevel: 'Use a whole number from 1 to 5.' }); return; }
     setBusy(true);
     try {
-      const body = { name: v.name, short: v.short, categoryId: v.categoryId, departmentId: v.departmentId, importance: Number(v.importance), requiredLevel: Math.round(lvl * 100) / 100,
+      const body = { name: v.name, short: v.short, categoryId: v.categoryId, departmentId: v.departmentId, requiredLevel: lvl,
         skillAreas: v.skillAreas.split('\n').map(s => s.trim()).filter(Boolean), ...(codeLocked ? {} : { code: v.code }) };
       const d = row ? await api('PATCH', '/api/competencies/' + row.id, body) : await api('POST', '/api/competencies', body);
       onSaved(d.row, row ? 'Competency saved' : 'Competency added');
@@ -210,8 +206,8 @@ function CompForm({ row, loading, data, presetCategory, onClose, onSaved }) {
           <div style={GRID}>
             <Field label="CATEGORY *"><Sel value={v.categoryId} onChange={set('categoryId')} options={[['', 'Choose a category'], ...cats.map(k => [String(k.id), catName(k)])]} /><FieldErr e={errs.categoryId} /></Field>
             <Field label="DEPARTMENT"><Sel value={v.departmentId} onChange={set('departmentId')} options={[['', 'All departments (general skill)'], ...depts.map(d => [String(d.id), d.name])]} /><FieldErr e={errs.departmentId} /></Field>
-            <Field label="IMPORTANCE"><Sel value={v.importance} onChange={set('importance')} options={[1, 2, 3, 4, 5].map(n => [String(n), n + ' · ' + IMP[n].label])} /></Field>
-            <Field label="REQUIRED LEVEL (0–5)" hint="The level staff are expected to reach."><input type="number" min="0" max="5" step="0.25" value={v.requiredLevel} onChange={set('requiredLevel')} style={INPUT} /><FieldErr e={errs.requiredLevel} /></Field>
+            {/* Importance is no longer set here: Heads of Department set it per role under Role Skill Importance. */}
+            <Field label="DEFAULT EXPECTED LEVEL (1–5)" hint="Used until the Head of Department sets an expected level for a role."><Sel value={v.requiredLevel} onChange={set('requiredLevel')} options={[1, 2, 3, 4, 5].map(n => [String(n), String(n)])} /><FieldErr e={errs.requiredLevel} /></Field>
           </div>
           <Field label="SKILL AREAS" hint="One per line.">
             <textarea value={v.skillAreas} onChange={set('skillAreas')} rows={5} style={{ ...INPUT, height: 'auto', padding: '8px 10px', resize: 'vertical', lineHeight: 1.5 }} />

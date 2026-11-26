@@ -79,7 +79,7 @@ export const POST = handle(async req => {
   try {
     const c = await db.$transaction(async tx => {
       const code = b.code || await freeCode(b.name, tx);
-      const r = await tx.competency.create({ data: { code, name: b.name, short: b.short || b.name.slice(0, 60), categoryId: b.categoryId, departmentId: b.departmentId ?? null, importance: b.importance, requiredLevel: b.requiredLevel, skillAreas: b.skillAreas, active: b.active ?? true }, include: COMP_INCLUDE });
+      const r = await tx.competency.create({ data: { code, name: b.name, short: b.short || b.name.slice(0, 60), categoryId: b.categoryId, departmentId: b.departmentId ?? null, importance: 4 /* retired org-wide importance: fixed default, never used */, requiredLevel: b.requiredLevel, skillAreas: b.skillAreas, active: b.active ?? true }, include: COMP_INCLUDE });
       await audit({ actorId: ctx.account.id, action: 'competency.create', entityType: 'Competency', entityId: r.id, after: auditComp(r), ip: clientIp(req) }, tx);
       return r;
     });

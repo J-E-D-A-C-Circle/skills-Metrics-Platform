@@ -5,19 +5,20 @@
 //   TEST · Which attempts count, TEST · Scoring one attempt, TEST · Configuration checks
 // =============================================================================
 import { describe, it, expect } from 'vitest';
-import { scoreAttempt, finalAverage, competencyStatus, gapStatus, gapValue, summarize, formatAverage, validateConfig, scoreLabel, DEFAULT_CONFIG } from '../lib/scoring.js';
+import { scoreAttempt, finalAverage, competencyStatus, gapStatus, gapValue, summarize, formatAverage, wholeRating, meanRating, validateConfig, scoreLabel, DEFAULT_CONFIG } from '../lib/scoring.js';
 
 const done = (...scores) => scores.map(s => ({ status: 'COMPLETED', scores: { c1: s } }));
 
 // ===== TEST · Required cases from the prompt (section 26 table) =====
 describe('required cases', () => {
   const cases = [
-    [[3], '3.00', 'NOT_COMPETENT', 'MODERATE'],
-    [[3, 5], '4.00', 'COMPETENT', 'MODERATE'],
-    [[3, 4, 5], '4.00', 'COMPETENT', 'MODERATE'],
-    [[4, 4, 5], '4.33', 'COMPETENT', 'MODERATE'],
-    [[5, 5, 5], '5.00', 'PROFICIENT', 'NONE'],
-    [[1, 2, 3], '2.00', 'NOT_COMPETENT', 'CRITICAL'],
+    // Whole-number ratings (Nov 2026): the average is rounded once and everything is worked out from that.
+    [[3], '3', 'NOT_COMPETENT', 'MODERATE'],
+    [[3, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[3, 4, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[4, 4, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[5, 5, 5], '5', 'PROFICIENT', 'NONE'],
+    [[1, 2, 3], '2', 'NOT_COMPETENT', 'CRITICAL'],
   ];
   it.each(cases)('attempts %j -> %s, %s, %s', (scores, avg, comp, gap) => {
     const r = summarize(done(...scores), 'c1');
@@ -26,32 +27,54 @@ describe('required cases', () => {
     expect(r.gapStatus).toBe(gap);
     expect(r.attemptsIncluded).toBe(scores.length);
   });
-  it('a 5 on one attempt is not Proficient when the average is below 5', () => {
-    expect(summarize(done(5, 4), 'c1').competencyStatus).toBe('COMPETENT');
+  it('a 5 on one attempt is not Proficient when the average rounds below 5', () => {
+    expect(summarize(done(5, 4, 4), 'c1').competencyStatus).toBe('COMPETENT');
   });
 });
 
 // ===== TEST · Threshold boundaries =====
 describe('boundaries', () => {
-  it.each([[3.99, 'NOT_COMPETENT'], [4.0, 'COMPETENT'], [4.33, 'COMPETENT'], [4.99, 'COMPETENT'], [5.0, 'PROFICIENT'], [0, 'NOT_COMPETENT']])('%d -> %s', (a, s) => {
+  // Classified from the whole rating: 3.49 -> 3, 3.5 -> 4, 4.49 -> 4, 4.5 -> 5.
+  it.each([[3.49, 'NOT_COMPETENT'], [3.5, 'COMPETENT'], [4.0, 'COMPETENT'], [4.49, 'COMPETENT'], [4.5, 'PROFICIENT'], [5.0, 'PROFICIENT'], [0, 'NOT_COMPETENT']])('%d -> %s', (a, s) => {
     expect(competencyStatus(a)).toBe(s);
   });
-  it.each([[0, 'CRITICAL'], [1.5, 'CRITICAL'], [2.49, 'CRITICAL'], [2.5, 'MODERATE'], [3.5, 'MODERATE'], [4.0, 'MODERATE'], [4.99, 'MODERATE'], [5.0, 'NONE']])('gap %d -> %s', (a, s) => {
+  // Default bands against level 5: gap 0 = No Gap, 1-2 = Moderate, 3+ = Critical.
+  it.each([[0, 'CRITICAL'], [1.5, 'CRITICAL'], [2.49, 'CRITICAL'], [2.5, 'MODERATE'], [3.5, 'MODERATE'], [4.0, 'MODERATE'], [4.49, 'MODERATE'], [4.5, 'NONE'], [5.0, 'NONE']])('gap %d -> %s', (a, s) => {
     expect(gapStatus(a)).toBe(s);
   });
-  it('compares the unrounded average (4.995 shows 5.00 but is not Proficient)', () => {
-    expect(formatAverage(4.995)).toBe('5.00');
-    expect(competencyStatus(4.995)).toBe('COMPETENT');
-    expect(gapStatus(4.995)).toBe('MODERATE');
+  it('the number shown and the status always agree (4.995 shows 5 and is Proficient)', () => {
+    expect(formatAverage(4.995)).toBe('5');
+    expect(competencyStatus(4.995)).toBe('PROFICIENT');
+    expect(gapStatus(4.995)).toBe('NONE');
+  });
+  it('never shows decimals', () => {
+    expect(formatAverage(3.5)).toBe('4');
+    expect(formatAverage(4.7)).toBe('5');
+    expect(formatAverage(3.49)).toBe('3');
+    expect(formatAverage(null)).toBe('—');
+    expect(wholeRating(2.5)).toBe(3);
+    expect(meanRating([3, 4])).toBe(4);
+    expect(meanRating([3, 3, 4])).toBe(3);
+    expect(meanRating([])).toBeNull();
+  });
+  it('gaps are measured against the expected level for the role', () => {
+    // Expected 3: a 3 has no gap even though it is below the organisation-wide 5.
+    expect(gapStatus(3, DEFAULT_CONFIG, 3)).toBe('NONE');
+    expect(gapValue(3, DEFAULT_CONFIG, 3)).toBe(0);
+    expect(gapStatus(2, DEFAULT_CONFIG, 3)).toBe('MODERATE');
+    expect(gapStatus(0, DEFAULT_CONFIG, 3)).toBe('CRITICAL');
+    expect(gapValue(4, DEFAULT_CONFIG, 3)).toBe(0); // above the expected level is never a negative gap
+    expect(gapStatus(4, DEFAULT_CONFIG, 5)).toBe('MODERATE');
   });
   it('floating point noise does not flip a threshold', () => {
     const avg = (4 + 4 + 4.000000000000001) / 3;
     expect(competencyStatus(avg)).toBe('COMPETENT');
     expect(competencyStatus(0.1 * 3 * (5 / 0.3))).toBe('PROFICIENT');
   });
-  it('gap value is required level minus average', () => {
+  it('gap value is required level minus the whole rating', () => {
     expect(gapValue(4)).toBe(1);
     expect(gapValue(5)).toBe(0);
+    expect(gapValue(3.6)).toBe(1);
   });
 });
 
@@ -83,11 +106,11 @@ describe('attempts counted', () => {
   });
   it('a new completed attempt updates the average', () => {
     const a = done(3, 4);
-    expect(summarize(a, 'c1').display).toBe('3.50');
-    a.push(...done(5));
-    expect(summarize(a, 'c1').display).toBe('4.00');
+    expect(summarize(a, 'c1').display).toBe('4'); // 3.5 rounds up
+    a.push(...done(1));
+    expect(summarize(a, 'c1').display).toBe('3'); // 2.67 rounds to 3
   });
-  it('decimal averages keep full precision', () => {
+  it('the stored average keeps full precision (only the rating is rounded)', () => {
     expect(finalAverage(done(4, 4, 5), 'c1').average).toBeCloseTo(13 / 3, 12);
   });
 });
@@ -109,10 +132,11 @@ describe('scoreAttempt', () => {
     expect(r.a.score).toBeCloseTo(5 / 3, 12);
     expect(r.b.score).toBe(0);
   });
-  it('7 of 10 correct gives 3.50', () => {
+  it('7 of 10 correct scores 3.5, shown as 4', () => {
     const ten = Array.from({ length: 10 }, (_, i) => ({ id: i, competencies: ['x'] }));
     const marks = Object.fromEntries(ten.map((q, i) => [q.id, i < 7]));
-    expect(formatAverage(scoreAttempt(ten, marks).x.score)).toBe('3.50');
+    expect(scoreAttempt(ten, marks).x.score).toBeCloseTo(3.5, 12);
+    expect(formatAverage(scoreAttempt(ten, marks).x.score)).toBe('4');
   });
 });
 

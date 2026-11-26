@@ -35,7 +35,7 @@ function cell(c, v) {
     return <span style={{ color: '#9ca3af' }}>{c.empty || '—'}</span>;
   }
   switch (c.type) {
-    case 'avg': case 'num': return <span style={MONO}>{Number(v).toFixed(2)}</span>;
+    case 'avg': case 'num': return <span style={MONO}>{Math.round(Number(v))}</span>; // ratings and gaps are whole numbers
     case 'int': return <span style={MONO}>{v}</span>;
     case 'pct': return <span style={MONO}>{Number(v).toFixed(1)}%</span>;
     case 'date': return fmtDate(v);

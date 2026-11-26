@@ -98,6 +98,8 @@ const SCORE_FIELDS = [
   ['noGapFrom', 'No Gap from', 'At or above this there is no gap.', 0.01],
   ['defaultMaxAttempts', 'Default attempt limit', 'Attempts allowed unless an assessment or assignment sets its own.', 1],
 ];
+// Thresholds are configuration values, not ratings: shown exactly as saved (e.g. 2.5), never rounded.
+const thr = v => String(Number(v));
 const EXAMPLES = [1.5, 2.49, 2.5, 3.99, 4, 4.33, 4.99, 5];
 function ScoringView({ toast }) {
   const L = useLoad('/api/settings/scoring');
@@ -119,9 +121,9 @@ function ScoringView({ toast }) {
   const canSave = !problems.length && !same && reason.trim().length >= 5;
   const histCols = [
     { key: 'version', label: 'Version', render: r => <span style={{ display: 'flex', gap: '6px', alignItems: 'center' }}><b>v{r.version}</b>{r.id === active?.id ? <Badge bg="#dcfce7" fg="#15803d">In use</Badge> : null}</span> },
-    { key: 'vals', label: 'Competent / Proficient', render: r => formatAverage(r.competentFrom) + ' / ' + formatAverage(r.proficientFrom) },
-    { key: 'gaps', label: 'Moderate / No Gap from', render: r => formatAverage(r.moderateGapFrom) + ' / ' + formatAverage(r.noGapFrom) },
-    { key: 'req', label: 'Required · attempts', render: r => formatAverage(r.requiredLevel) + ' · ' + r.defaultMaxAttempts },
+    { key: 'vals', label: 'Competent / Proficient', render: r => thr(r.competentFrom) + ' / ' + thr(r.proficientFrom) },
+    { key: 'gaps', label: 'Moderate / No Gap from', render: r => thr(r.moderateGapFrom) + ' / ' + thr(r.noGapFrom) },
+    { key: 'req', label: 'Required · attempts', render: r => thr(r.requiredLevel) + ' · ' + r.defaultMaxAttempts },
     { key: 'reason', label: 'Reason', render: r => <span style={{ fontSize: '12.5px' }}>{r.reason}</span> },
     { key: 'by', label: 'Saved', render: r => <span style={{ fontSize: '12.5px', whiteSpace: 'nowrap' }}>{fmtDateTime(r.createdAt)}<br /><span style={{ color: '#6b7280' }}>{r.createdBy}</span></span> },
     { key: 'used', label: 'Used by', render: r => <span style={{ fontSize: '12.5px' }}>{r.results} results</span> },

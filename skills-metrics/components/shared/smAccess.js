@@ -48,6 +48,10 @@ export const PERM_AREAS = [
   { group: 'Analytics', area: 'reports', page: 'reports', label: 'Reports', icon: 'icon-file-spreadsheet', actions: [
     ['view', 'View reports', 'Open the reports, with filters'],
     ['export', 'Export reports', 'Download reports as Excel, PDF or CSV', 'view']] },
+  // Heads of Department decide which skills matter for each role in their department (Nov 2026 update).
+  { group: 'Administration', area: 'importance', page: 'importance', label: 'Role Skill Importance', icon: 'icon-list-checks', actions: [
+    ['view', 'View role skill importance', 'See which skills matter for each role and person in the departments you can see'],
+    ['manage', 'Set role skill importance', 'Set importance and expected levels per role or person (HODs: own department only)', 'view']] },
   { group: 'Administration', area: 'org', page: 'organisation', label: 'Organisation', icon: 'icon-building-2', actions: [
     ['view', 'View organisation', 'Staff records, departments, grades, stations and locations'],
     ['staff', 'Manage staff records', 'Add and edit staff, Staff IDs, departments, stations and grades; link login accounts', 'view'],
@@ -94,7 +98,9 @@ export const ROLE_PERMS = {
   // Creators draft and submit content; an Administrator reviews and publishes it (lib/permissions.js enforces this).
   'Assessment Creator': ['forms.view', 'forms.create', 'forms.edit', 'framework.view'],
   'Manager / Supervisor': ['staff-evals.view', 'staff-evals.report', 'staff-evals.export', 'assessments.view', 'cycles.view',
-    'analytics.view', 'analytics.departments', 'analytics.heatmap', 'training.view', 'training.top', 'training.export', 'reports.view', 'reports.export'],
+    'analytics.view', 'analytics.departments', 'analytics.heatmap', 'training.view', 'training.top', 'training.export', 'reports.view', 'reports.export',
+    // Heads of Department set the skill importance for roles in their own department.
+    'importance.view', 'importance.manage'],
   // Station Managers onboard local station staff, view station gap heatmaps, schedule station sessions and request extensions.
   'Station Manager / Regional Coordinator': ['org.view', 'org.staff', 'cycles.view', 'cycles.assign', 'cycles.extend',
     'staff-evals.view', 'staff-evals.report', 'staff-evals.export', 'assessments.view',

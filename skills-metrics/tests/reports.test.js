@@ -24,7 +24,7 @@ describe('personCompetencyValues', () => {
       { staffId: 1, assessmentId: 11, competencyId: 1, average: 5, attemptsIncluded: 1 },
     ]);
     expect(v).toHaveLength(1);
-    expect(v[0].average).toBeCloseTo(3.5, 10);
+    expect(v[0].average).toBe(4); // (3x3 + 5) / 4 = 3.5 -> whole rating 4
     expect(v[0].attemptsIncluded).toBe(4);
   });
   it('keeps people and competencies apart and skips rows with no completed attempts', () => {
@@ -47,19 +47,23 @@ describe('classify', () => {
   it.each([
     [4, 4, 'Competent', 'Moderate Gap', 1],
     [5, 5, 'Proficient', 'No Gap', 0],
-    [2.49, 2.49, 'Not Competent', 'Critical Gap', 2.51],
-    [2.5, 2.5, 'Not Competent', 'Moderate Gap', 2.5],
-    [13 / 3, 4.33, 'Competent', 'Moderate Gap', 0.67],
+    [2.49, 2, 'Not Competent', 'Critical Gap', 3],
+    [2.5, 3, 'Not Competent', 'Moderate Gap', 2],
+    [13 / 3, 4, 'Competent', 'Moderate Gap', 1],
   ])('%s -> %s, %s, %s', (avg, shown, comp, gap, g) => {
     const k = R.classify(avg);
     expect(k.average).toBe(shown); expect(k.competency).toBe(comp); expect(k.gapStatus).toBe(gap); expect(k.gap).toBe(g);
   });
-  it('classifies the unrounded value: 4.996 shows 5.00 but is Competent with a Moderate Gap', () => {
+  it('classifies the whole rating it shows: 4.996 shows 5 and is Proficient with No Gap', () => {
     const k = R.classify(4.996);
-    expect(k.average).toBe(5); expect(k.competency).toBe('Competent'); expect(k.gapStatus).toBe('Moderate Gap');
+    expect(k.average).toBe(5); expect(k.competency).toBe('Proficient'); expect(k.gapStatus).toBe('No Gap');
+  });
+  it('measures the gap against the role\'s expected level', () => {
+    expect(R.classify(3, undefined, 3)).toMatchObject({ average: 3, expected: 3, gap: 0, gapStatus: 'No Gap' });
+    expect(R.classify(1, undefined, 4)).toMatchObject({ gap: 3, gapStatus: 'Critical Gap' });
   });
   it('uses the configured thresholds', () => {
-    expect(R.classify(3.6, { ...R.toConfig(null), competentFrom: 3.5 }).competency).toBe('Competent');
+    expect(R.classify(3.4, { ...R.toConfig(null), competentFrom: 3 }).competency).toBe('Competent');
   });
 });
 
@@ -98,7 +102,7 @@ describe('gap analysis and proficiency', () => {
   });
   it('proficiency attainment: all Proficient = attained; nobody assessed = Not assessed (not a failure)', () => {
     expect(R.proficiencyRow([{ average: 5 }, { average: 5 }])).toMatchObject({ assessed: 2, proficient: 2, attained: 'Yes', proficientPct: 100 });
-    expect(R.proficiencyRow([{ average: 5 }, { average: 4.99 }])).toMatchObject({ proficient: 1, competent: 1, attained: 'No' });
+    expect(R.proficiencyRow([{ average: 5 }, { average: 4 }])).toMatchObject({ proficient: 1, competent: 1, attained: 'No' });
     expect(R.proficiencyRow([])).toMatchObject({ assessed: 0, attained: 'Not assessed', proficientPct: null });
   });
 });
@@ -137,10 +141,11 @@ describe('assignments and completion', () => {
 describe('table helpers', () => {
   const cols = [R.col('name', 'Name'), R.col('average', 'Final average', 'avg', { empty: 'Not assessed' }), R.col('pct', 'Pct', 'pct'), R.col('when', 'When', 'date')];
   const rows = [{ name: 'Bea', average: 4 }, { name: 'Ama', average: null }, { name: 'Cee', average: 2.5 }];
-  it('cell text: 2 decimals, Not assessed for missing, percent and date', () => {
-    expect(R.cellText(cols[1], 4)).toBe('4.00');
+  it('cell text: whole numbers, Not assessed for missing, percent and date', () => {
+    expect(R.cellText(cols[1], 4)).toBe('4');
     expect(R.cellText(cols[1], null)).toBe('Not assessed');
-    expect(R.cellText(cols[1], 0)).toBe('0.00');
+    expect(R.cellText(cols[1], 0)).toBe('0');
+    expect(R.cellText(cols[1], 3.5)).toBe('4');
     expect(R.cellText(cols[2], 33.3)).toBe('33.3%');
     expect(R.cellText(cols[3], '2026-10-19T10:00:00Z')).toBe('19 Oct 2026');
   });
@@ -186,21 +191,21 @@ describe('exporters', () => {
     total: 2, summary: [{ label: 'Critical Gaps', value: 1 }], notes: [], filtersUsed: [['Department', 'IT Department']],
     generatedAt: '2026-10-19T12:00:00.000Z', generatedBy: 'Test User (test)',
   };
-  it('CSV: byte-order mark, 2-decimal averages, Not assessed, and formula cells neutralised', () => {
+  it('CSV: byte-order mark, whole-number ratings, Not assessed, and formula cells neutralised', () => {
     const s = X.toCsv(rep).toString('utf8');
     expect(s.charCodeAt(0)).toBe(0xfeff);
     const lines = s.slice(1).trim().split('\r\n');
     expect(lines[0]).toBe('Name,Final average,Count,Share');
-    expect(lines[1]).toBe('Ama Owusu,4.33,3,50.0%');
+    expect(lines[1]).toBe('Ama Owusu,4,3,50.0%');
     expect(lines[2]).toBe('"\'=HYPERLINK(""x"")",Not assessed,0,—');
   });
   it('Excel: the table reads back with the same numbers and an About sheet', () => {
     const wb = XLSX.read(X.toXlsx(rep), { cellNF: true });
     expect(wb.SheetNames).toEqual(['Report', 'About this report']);
     const rows = XLSX.utils.sheet_to_json(wb.Sheets.Report, { header: 1 });
-    expect(rows[1]).toEqual(['Ama Owusu', 4.33, 3, 50]);
+    expect(rows[1]).toEqual(['Ama Owusu', 4, 3, 50]);
     expect(rows[2][1]).toBe('Not assessed');
-    expect(wb.Sheets.Report.B2.z).toBe('0.00');
+    expect(wb.Sheets.Report.B2.z).toBe('0');
   });
   it('PDF: a real PDF document', async () => {
     const b = await X.toPdf(rep);

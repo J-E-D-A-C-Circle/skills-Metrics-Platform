@@ -122,9 +122,10 @@ export default function PersonalHome({ me, m, go, children }) {
   const assessed = c.assessed || 0, total = Math.max(m.measured || 0, assessed);
   const open = (c.critical || 0) + (c.moderate || 0);
   const worst = [...m.results].sort((a, b) => (b.gap ?? 0) - (a.gap ?? 0))[0];
-  // Ranked like Development Priorities: Critical before Moderate, then the more important skill, then the lower average.
+  // Ranked like Development Priorities: Critical before Moderate, then the skill more important to the person's role
+  // (set by their Head of Department), then the lower rating. Only skills relevant to their role are in m.results.
   const rank = { CRITICAL: 0, MODERATE: 1, NONE: 2 };
-  const top = m.results.filter(r => r.gapStatus !== 'NONE').sort((a, b) => rank[a.gapStatus] - rank[b.gapStatus] || (b.competency.importance || 0) - (a.competency.importance || 0) || a.average - b.average).slice(0, 5);
+  const top = m.results.filter(r => r.gapStatus !== 'NONE').sort((a, b) => rank[a.gapStatus] - rank[b.gapStatus] || (b.importance || 0) - (a.importance || 0) || a.average - b.average).slice(0, 5);
   const segs = [['CRITICAL', c.critical], ['MODERATE', c.moderate], ['NONE', c.none]].filter(([, n]) => n);
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '22px', alignItems: 'flex-start' }}>
@@ -174,15 +175,15 @@ export default function PersonalHome({ me, m, go, children }) {
               <div><div style={{ fontSize: '16.5px', fontWeight: '600' }}>Priority Skill Gaps</div><div style={{ fontSize: '13px', color: '#6b7280', marginTop: '5px' }}>Critical gaps first, then how important the skill is to your role</div></div>
               <button type="button" onClick={() => go('profile', 'skills')} style={{ background: 'none', border: '0', cursor: 'pointer', font: '500 13.5px Inter,sans-serif', color: '#127a42', marginTop: '4px', whiteSpace: 'nowrap' }}>See all</button>
             </div>
-            {!top.length ? <div style={{ padding: '22px 18px', fontSize: '13px', color: '#6b7280' }}>{assessed ? 'No gaps: every competency has reached the required level.' : 'Your gaps appear here once you complete an assessment and the results are released.'}</div> : (
+            {!top.length ? <div style={{ padding: '22px 18px', fontSize: '13px', color: '#6b7280' }}>{assessed ? 'No gaps: every skill relevant to your role is at the expected level.' : 'Your gaps appear here once you complete an assessment and the results are released.'}</div> : (
               <div style={{ overflowX: 'auto' }}>
                 <div style={{ minWidth: '540px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 150px 104px 118px', gap: '12px', padding: '10px 18px', font: '600 10px Inter,sans-serif', letterSpacing: '.5px', color: '#6b7280', borderBottom: '1px solid rgba(15,35,65,.07)' }}><span>COMPETENCY</span><span>IMPORTANCE</span><span>REQUIRED → AVERAGE</span><span>GAP</span></div>
-                  {top.map(r => { const imp = IMPORTANCE[r.competency.importance]; return (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 150px 104px 118px', gap: '12px', padding: '10px 18px', font: '600 10px Inter,sans-serif', letterSpacing: '.5px', color: '#6b7280', borderBottom: '1px solid rgba(15,35,65,.07)' }}><span>COMPETENCY</span><span>IMPORTANCE</span><span>EXPECTED → RATING</span><span>GAP</span></div>
+                  {top.map(r => { const imp = IMPORTANCE[r.importance]; return (
                     <div key={r.competency.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 150px 104px 118px', gap: '12px', alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid rgba(15,35,65,.07)' }}>
                       <div style={{ minWidth: '0' }}><div style={{ fontSize: '14px', fontWeight: '500', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.competency.name}</div><div style={{ fontSize: '12px', color: '#6b7280', marginTop: '2px' }}>{r.competency.category || ''}</div></div>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#374151' }}>{imp ? <><span style={{ width: '8px', height: '8px', borderRadius: '2px', background: imp.bg, flex: 'none' }}></span>{imp.n} · {imp.label}</> : '—'}</span>
-                      <span style={{ font: "600 13px 'JetBrains Mono',monospace", color: '#111827' }}>{formatAverage(r.competency.requiredLevel ?? cfg.requiredLevel)} → {r.display}</span>
+                      <span style={{ font: "600 13px 'JetBrains Mono',monospace", color: '#111827' }}>{r.expectedLevel ?? formatAverage(cfg.requiredLevel)} → {r.display}</span>
                       <span style={{ justifySelf: 'start' }}><GapStatusBadge gap={r.gapStatus} /></span>
                     </div>); })}
                 </div>

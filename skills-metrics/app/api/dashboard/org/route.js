@@ -4,12 +4,13 @@
 // Depends on: lib/server/{db,session,analytics,http}, lib/scoring.js
 // Sections (search for these markers): ORG DASHBOARD · Read, ORG DASHBOARD · Trend
 // Needs "Organisation dashboard". Everything is limited to the person's scope (lib/server/scope.js via
-// loadScope). Query: departmentId, assessmentId. Group averages follow the rule in lib/server/analytics.js.
+// loadScope). Query: departmentId, assessmentId. Group averages follow the rule in lib/server/analytics.js:
+// only skills relevant to each person's role count, and every rating is a whole number.
 // =============================================================================
 import { db } from '@/lib/server/db';
 import { requirePermission } from '@/lib/server/session';
-import { loadScope, filtersFrom, groupSummary, byAssessment, statsFor, rankPriorities, assessmentOptions } from '@/lib/server/analytics';
-import { formatAverage } from '@/lib/scoring';
+import { loadScope, filtersFrom, groupSummary, byAssessment, statsFor, rankPriorities, assessmentOptions, skillsOverview } from '@/lib/server/analytics';
+import { formatAverage, wholeRating } from '@/lib/scoring';
 import { json, handle } from '@/lib/server/http';
 
 // ===== ORG DASHBOARD · Read =====
@@ -22,6 +23,8 @@ export const GET = handle(async req => {
     summary: { ...sum, overallDisplay: formatAverage(sum.results.overall) }, participation: byAssessment(d.people, d.now),
     competencies: stats.map(s => ({ ...s, display: formatAverage(s.average) })), priorities: rankPriorities(stats).slice(0, 8),
     trend: await trend(d.people.map(p => p.id), f.assessmentId),
+    // Top skills, top departments, individuals and departments with gaps (relevant skills only, whole numbers).
+    skills: skillsOverview(d.people, d.competencies, d.cfg),
   });
 });
 
@@ -38,5 +41,5 @@ async function trend(ids, assessmentId) {
     cur.attempts++; for (const r of a.results) { cur.sum += Number(r.score); cur.n++; }
     m.set(k, cur);
   }
-  return [...m.values()].sort((a, b) => a.month.localeCompare(b.month)).map(x => ({ month: x.month, attempts: x.attempts, average: x.n ? x.sum / x.n : null, display: x.n ? formatAverage(x.sum / x.n) : '—' }));
+  return [...m.values()].sort((a, b) => a.month.localeCompare(b.month)).map(x => ({ month: x.month, attempts: x.attempts, average: x.n ? wholeRating(x.sum / x.n) : null, display: x.n ? formatAverage(x.sum / x.n) : '—' }));
 }

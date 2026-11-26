@@ -14,7 +14,11 @@
 //     Never the best or latest attempt. In-progress, abandoned and expired attempts are left out.
 //   - A competency not asked in an attempt is skipped for that attempt (no zero is inserted).
 //   - "No result" (null) is kept separate from a real score of 0.
-//   - Thresholds are compared with the UNROUNDED average; display rounds to 2 decimals.
+//   - WHOLE NUMBERS (Skills Assessment System update, Nov 2026): every rating that is shown, classified or fed into
+//     a group figure is a whole number 0 to 5 (wholeRating, round half up). Raw attempt scores and the cached
+//     FinalCompetencyResult average stay unrounded in the database; they are rounded once, when read as a rating.
+//   - Gaps are measured against the EXPECTED level for the person's role (lib/importance.js), not one level for
+//     everybody. Without an expected level the configured required level is used.
 // =============================================================================
 
 // ===== SCORING · Default thresholds =====
@@ -115,40 +119,49 @@ export const COMPETENCY_STATUS = Object.freeze({ NOT_COMPETENT: 'NOT_COMPETENT',
 export function competencyStatus(average, cfg = DEFAULT_CONFIG) {
   if (average == null || !Number.isFinite(average)) return null;
   const c = { ...DEFAULT_CONFIG, ...cfg };
+  average = wholeRating(average);
   if (atLeast(average, c.proficientFrom)) return COMPETENCY_STATUS.PROFICIENT;
   if (atLeast(average, c.competentFrom)) return COMPETENCY_STATUS.COMPETENT;
   return COMPETENCY_STATUS.NOT_COMPETENT;
 }
 
 // ===== SCORING · Gap status =====
-// Gap = required level minus the final average (never below 0). Status is separate from Competent / Proficient:
-// 4.00 is Competent but still a Moderate Gap.
+// Gap = expected level minus the whole-number rating (never below 0). expected = the level the person's role needs
+// (lib/importance.js); without one, the configured required level. Status is separate from Competent / Proficient.
+// The bands keep the configured distances from the top of the scale: with the defaults (required 5, Moderate from
+// 2.50, No Gap at 5) a gap of 0 is No Gap, 1 or 2 is a Moderate Gap and 3 or more is a Critical Gap.
 export const GAP_STATUS = Object.freeze({ CRITICAL: 'CRITICAL', MODERATE: 'MODERATE', NONE: 'NONE' });
-export function gapValue(average, cfg = DEFAULT_CONFIG) {
+const expectedOf = (expected, c) => (expected == null || !Number.isFinite(Number(expected)) ? c.requiredLevel : Number(expected));
+export function gapValue(average, cfg = DEFAULT_CONFIG, expected) {
   if (average == null || !Number.isFinite(average)) return null;
   const c = { ...DEFAULT_CONFIG, ...cfg };
-  const g = c.requiredLevel - average;
-  return g < EPS ? 0 : g;
+  return Math.max(0, wholeRating(expectedOf(expected, c)) - wholeRating(average));
 }
-export function gapStatus(average, cfg = DEFAULT_CONFIG) {
+export function gapStatus(average, cfg = DEFAULT_CONFIG, expected) {
   if (average == null || !Number.isFinite(average)) return null;
   const c = { ...DEFAULT_CONFIG, ...cfg };
-  if (atLeast(average, c.noGapFrom)) return GAP_STATUS.NONE;
-  if (atLeast(average, c.moderateGapFrom)) return GAP_STATUS.MODERATE;
+  const g = gapValue(average, c, expected);
+  if (g <= c.requiredLevel - c.noGapFrom + EPS) return GAP_STATUS.NONE;
+  if (g < c.requiredLevel - c.moderateGapFrom - EPS) return GAP_STATUS.MODERATE;
   return GAP_STATUS.CRITICAL;
 }
 
 // ===== SCORING · Full summary =====
 // Everything a dashboard row needs for one person and one competency.
-export function summarize(attempts, competencyId, cfg = DEFAULT_CONFIG) {
+export function summarize(attempts, competencyId, cfg = DEFAULT_CONFIG, expected) {
   const f = finalAverage(attempts, competencyId);
-  if (!f) return { average: null, display: '—', attemptsIncluded: 0, scores: [], competencyStatus: null, gapStatus: null, gap: null };
-  return { ...f, display: formatAverage(f.average), competencyStatus: competencyStatus(f.average, cfg), gapStatus: gapStatus(f.average, cfg), gap: gapValue(f.average, cfg) };
+  if (!f) return { average: null, rating: null, display: '—', attemptsIncluded: 0, scores: [], competencyStatus: null, gapStatus: null, gap: null };
+  return { ...f, rating: wholeRating(f.average), display: formatAverage(f.average), competencyStatus: competencyStatus(f.average, cfg), gapStatus: gapStatus(f.average, cfg, expected), gap: gapValue(f.average, cfg, expected) };
 }
 
 // ===== SCORING · Display helpers =====
-// Two decimals by default. Labels always go with colour (never colour alone).
-export const formatAverage = n => (n == null || !Number.isFinite(n) ? '—' : (Math.round((n + EPS) * 100) / 100).toFixed(2));
+// Whole numbers only (0 to 5), rounded half up: 3.5 -> 4, 3.49 -> 3. Use these for every rating on screen, in
+// reports and in exports. Labels always go with colour (never colour alone).
+export const wholeRating = n => (n == null || !Number.isFinite(Number(n)) ? null : Math.max(0, Math.min(5, Math.round(Number(n) + EPS))));
+// The mean of several whole ratings, as a whole rating (group averages). Empty list -> null.
+export const meanRating = list => { const v = (list || []).filter(x => x != null && Number.isFinite(Number(x))).map(Number); return v.length ? wholeRating(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+export const formatAverage = n => (n == null || !Number.isFinite(Number(n)) ? '—' : String(wholeRating(n)));
+export const formatRating = formatAverage;
 export const COMPETENCY_LABEL = Object.freeze({ NOT_COMPETENT: 'Not Competent', COMPETENT: 'Competent', PROFICIENT: 'Proficient' });
 export const GAP_LABEL = Object.freeze({ CRITICAL: 'Critical Gap', MODERATE: 'Moderate Gap', NONE: 'No Gap' });
 // DVLA colour coding (the same colours as the original Skill Proficiency, Importance and Gaps scales).
@@ -163,7 +176,9 @@ export const SCORE_COLOURS = Object.freeze([['#fde8e8', '#e03131', '#fff'], ['#f
 export const scoreColours = score => SCORE_COLOURS[Math.max(0, Math.min(5, Math.floor(Number(score) + EPS)))] || SCORE_COLOURS[0];
 
 // ===== SCORING · Importance levels (1 to 5) =====
-// The DVLA Skill Importance scale. One list for the Competency Framework badges and the Help > Rating Scales card.
+// The DVLA Skill Importance scale. Importance is set PER ROLE by the Head of Department (lib/importance.js), never
+// once for the whole organisation. Level 1 (Not Important) means the skill is not relevant to that role: it is left
+// out of the person's ratings and gaps.
 export const IMPORTANCE = Object.freeze([null,
   { n: 1, label: 'Not Important', bg: '#1c8fd1', fg: '#fff', desc: "Peripheral to the job role; a 'nice-to-have' but not essential." },
   { n: 2, label: 'Of Minor Importance', bg: '#2f9e44', fg: '#fff', desc: 'Occasionally useful, but not central; enhances some tasks.' },

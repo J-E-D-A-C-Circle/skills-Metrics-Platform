@@ -10,7 +10,10 @@
 //   REPORTS · Administration reports, REPORTS · Run a report
 // Rules (Skills Metrics prompt sections 12 to 14, 16 and 18):
 //   - Results come from FinalCompetencyResult (the cached average of COMPLETED attempts only). Classifications are
-//     worked out again here with lib/scoring.js and the newest active ScoringConfig, from the UNROUNDED average.
+//     worked out again here with lib/scoring.js and the newest active ScoringConfig.
+//   - Nov 2026 update: only skills RELEVANT to each person's role count (lib/importance.js, set by the HOD); gaps
+//     are measured against the role's expected level; every rating, average and gap is a WHOLE number (a person's
+//     rating is rounded once, group figures are means of whole ratings rounded again).
 //   - A person's result for a competency across several assessments = the average of every completed attempt that
 //     assessed it (each assessment's average weighted by its number of completed attempts). With an assessment
 //     filter it is simply that assessment's final average.
@@ -27,7 +30,8 @@ import { db } from './db';
 import { staffWhere, assertStaffVisible } from './scope';
 import { assessmentsForStaff, progressStatus, deadlineFor, PROGRESS_LABEL } from './assigned';
 import { ApiError, badRequest, forbidden } from './http';
-import { DEFAULT_CONFIG, competencyStatus, gapStatus, gapValue, formatAverage, COMPETENCY_LABEL, GAP_LABEL } from '../scoring';
+import { DEFAULT_CONFIG, competencyStatus, gapStatus, gapValue, formatAverage, wholeRating, meanRating, COMPETENCY_LABEL, GAP_LABEL } from '../scoring';
+import { resolverFor } from './importance';
 
 // ===== REPORTS · Labels =====
 // Words shown for the status codes stored in the database.
@@ -49,8 +53,8 @@ export const REPORTS = [
   { key: 'location', group: 'Performance', title: 'Station and location performance', description: 'Average result and status counts per station and competency.', filters: ['assessment', 'competency', ...PLACE] },
   { key: 'grade', group: 'Performance', title: 'Grade-based performance', description: 'Average result and status counts per grade and competency.', filters: ['assessment', 'competency', ...PLACE] },
   { key: 'gap-analysis', group: 'Gaps & proficiency', title: 'Competency gap analysis', description: 'For each competency: how many people have a Critical, Moderate or No Gap, ranked by priority.', filters: ['assessment', 'competency', ...PLACE] },
-  { key: 'gaps', group: 'Gaps & proficiency', title: 'Critical and Moderate Gaps', description: 'Every person and competency with a Critical Gap (below 2.50) or a Moderate Gap (2.50 to 4.99).', filters: ['assessment', 'competency', ...PLACE, 'status'], status: [['CRITICAL', GAP_LABEL.CRITICAL], ['MODERATE', GAP_LABEL.MODERATE]] },
-  { key: 'proficiency', group: 'Gaps & proficiency', title: 'Proficiency attainment', description: 'Per person: competencies assessed and how many reached the required proficiency level (5.00).', filters: ['assessment', 'competency', ...PLACE, 'status'], status: [['ATTAINED', 'Attained in every competency'], ['NOT_ATTAINED', 'Not yet attained'], ['NOT_ASSESSED', 'Not assessed']] },
+  { key: 'gaps', group: 'Gaps & proficiency', title: 'Critical and Moderate Gaps', description: 'Every person and relevant competency with a Critical Gap (3 or more below the expected level) or a Moderate Gap (1 or 2 below).', filters: ['assessment', 'competency', ...PLACE, 'status'], status: [['CRITICAL', GAP_LABEL.CRITICAL], ['MODERATE', GAP_LABEL.MODERATE]] },
+  { key: 'proficiency', group: 'Gaps & proficiency', title: 'Proficiency attainment', description: 'Per person: relevant competencies assessed and how many reached Proficient (5).', filters: ['assessment', 'competency', ...PLACE, 'status'], status: [['ATTAINED', 'Attained in every competency'], ['NOT_ATTAINED', 'Not yet attained'], ['NOT_ASSESSED', 'Not assessed']] },
   { key: 'completion', group: 'Completion', title: 'Completion and non-completion', description: 'Each person and assigned assessment with its progress. Completion rate = completed / assigned and already open.', filters: ['assessment', ...PLACE, 'status', 'from', 'to'], status: opts(PROGRESS_LABEL), dateLabel: 'Deadline' },
   { key: 'overdue', group: 'Completion', title: 'Overdue assessments', description: 'Assigned assessments whose deadline (with any extension) has passed with no completed attempt.', filters: ['assessment', ...PLACE, 'from', 'to'], dateLabel: 'Deadline' },
   { key: 'content-approvals', group: 'Administration', title: 'Content approval history', description: 'Every submission, approval, rejection, return, publication and archive of assessment content.', filters: ['assessment', 'status', 'from', 'to'], status: opts(REVIEW_LABEL), perm: 'forms.view', dateLabel: 'Date' },
@@ -115,15 +119,17 @@ export function dateRange(f) {
 const inRange = (d, f) => { const c = dateRange(f); if (!c) return true; if (!d) return false; const t = new Date(d); return (!c.gte || t >= c.gte) && (!c.lte || t <= c.lte); };
 
 // ===== REPORTS · Scoring helpers (pure) =====
-// Two-decimal number for tables and spreadsheets (the classification always uses the unrounded value).
-export const round2 = n => (n == null || !Number.isFinite(n) ? null : Number(formatAverage(n)));
+// Whole number for tables and spreadsheets (ratings are never shown with decimals). Name kept for old callers.
+export const round2 = n => wholeRating(n);
+export const whole = round2;
 export const pct = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
 export const toConfig = c => (c ? { requiredLevel: +c.requiredLevel, competentFrom: +c.competentFrom, proficientFrom: +c.proficientFrom, moderateGapFrom: +c.moderateGapFrom, noGapFrom: +c.noGapFrom, defaultMaxAttempts: c.defaultMaxAttempts } : { ...DEFAULT_CONFIG });
 // Average -> what a results row shows. null average stays null ("Not assessed").
-export function classify(average, cfg = DEFAULT_CONFIG) {
-  if (average == null || !Number.isFinite(average)) return { average: null, competency: null, competencyCode: null, gap: null, gapStatus: null, gapCode: null };
-  const cs = competencyStatus(average, cfg), gs = gapStatus(average, cfg);
-  return { average: round2(average), competency: COMPETENCY_LABEL[cs], competencyCode: cs, gap: round2(gapValue(average, cfg)), gapStatus: GAP_LABEL[gs], gapCode: gs };
+// expected = the role's expected level (lib/importance.js); left out = the configured required level.
+export function classify(average, cfg = DEFAULT_CONFIG, expected) {
+  if (average == null || !Number.isFinite(average)) return { average: null, expected: expected ?? null, competency: null, competencyCode: null, gap: null, gapStatus: null, gapCode: null };
+  const cs = competencyStatus(average, cfg), gs = gapStatus(average, cfg, expected);
+  return { average: whole(average), expected: whole(expected ?? cfg.requiredLevel ?? DEFAULT_CONFIG.requiredLevel), competency: COMPETENCY_LABEL[cs], competencyCode: cs, gap: gapValue(average, cfg, expected), gapStatus: GAP_LABEL[gs], gapCode: gs };
 }
 // finals: [{ staffId, assessmentId, competencyId, average, attemptsIncluded }] -> one value per person and competency.
 // Across assessments the result is the average of every completed attempt (weights = attempts included).
@@ -137,7 +143,7 @@ export function personCompetencyValues(finals) {
     cur.sum += avg * n; cur.attemptsIncluded += n; cur.assessments.push(r.assessmentId);
     by.set(k, cur);
   }
-  return [...by.values()].map(v => ({ staffId: v.staffId, competencyId: v.competencyId, average: v.sum / v.attemptsIncluded, attemptsIncluded: v.attemptsIncluded, assessments: v.assessments }));
+  return [...by.values()].map(v => ({ staffId: v.staffId, competencyId: v.competencyId, average: wholeRating(v.sum / v.attemptsIncluded), attemptsIncluded: v.attemptsIncluded, assessments: v.assessments }));
 }
 
 // ===== REPORTS · Grouping (pure) =====
@@ -148,13 +154,13 @@ export function groupPerformance(values, groupOf, compById, cfg = DEFAULT_CONFIG
   for (const v of values) {
     const g = groupOf(v.staffId); if (!g) continue;
     const k = g.key + '|' + v.competencyId;
-    const cur = by.get(k) || { g, competencyId: v.competencyId, list: [] };
-    cur.list.push(v.average); by.set(k, cur);
+    const cur = by.get(k) || { g, competencyId: v.competencyId, list: [], exp: [] };
+    cur.list.push(v.average); cur.exp.push(v.expectedLevel ?? null); by.set(k, cur);
   }
-  return [...by.values()].map(({ g, competencyId, list }) => {
-    const mean = list.reduce((a, b) => a + b, 0) / list.length, c = compById.get(competencyId) || {};
-    const cs = list.map(a => competencyStatus(a, cfg)), gs = list.map(a => gapStatus(a, cfg)), cnt = (arr, s) => arr.filter(x => x === s).length;
-    return { ...g.cells, competency: c.name || 'Competency ' + competencyId, category: c.category || '—', assessed: list.length, average: round2(mean), gap: round2(gapValue(mean, cfg)),
+  return [...by.values()].map(({ g, competencyId, list, exp }) => {
+    const mean = meanRating(list), expected = meanRating(exp.map(x => x ?? cfg.requiredLevel)), c = compById.get(competencyId) || {};
+    const cs = list.map(a => competencyStatus(a, cfg)), gs = list.map((a, i) => gapStatus(a, cfg, exp[i] ?? undefined)), cnt = (arr, s) => arr.filter(x => x === s).length;
+    return { ...g.cells, competency: c.name || 'Competency ' + competencyId, category: c.category || '—', assessed: list.length, average: mean, expected, gap: gapValue(mean, cfg, expected),
       proficient: cnt(cs, 'PROFICIENT'), competent: cnt(cs, 'COMPETENT'), notCompetent: cnt(cs, 'NOT_COMPETENT'), critical: cnt(gs, 'CRITICAL'), moderate: cnt(gs, 'MODERATE'), noGap: cnt(gs, 'NONE'),
       proficientPct: pct(cnt(cs, 'PROFICIENT'), list.length) };
   });
@@ -162,7 +168,7 @@ export function groupPerformance(values, groupOf, compById, cfg = DEFAULT_CONFIG
 // Per competency across everyone in the values list, ranked: most Critical Gaps, then most Moderate, then lowest average.
 export function gapAnalysis(values, compById, cfg = DEFAULT_CONFIG) {
   const rows = groupPerformance(values, () => ({ key: 'all', cells: {} }), compById, cfg)
-    .map(r => ({ competency: r.competency, category: r.category, assessed: r.assessed, average: r.average, gap: r.gap, critical: r.critical, moderate: r.moderate, noGap: r.noGap, withGapPct: pct(r.critical + r.moderate, r.assessed) }));
+    .map(r => ({ competency: r.competency, category: r.category, assessed: r.assessed, average: r.average, expected: r.expected, gap: r.gap, critical: r.critical, moderate: r.moderate, noGap: r.noGap, withGapPct: pct(r.critical + r.moderate, r.assessed) }));
   rows.sort((a, b) => b.critical - a.critical || b.moderate - a.moderate || a.average - b.average || a.competency.localeCompare(b.competency));
   return rows.map((r, i) => ({ priority: i + 1, ...r }));
 }
@@ -211,7 +217,7 @@ export function completionSummary(rows, now = new Date()) {
 }
 
 // ===== REPORTS · Table helpers (pure) =====
-// Column types: text, int, avg (2 decimals, null = "Not assessed"), num (2 decimals), pct, date, datetime,
+// Column types: text, int, avg (whole rating 0-5, null = "Not assessed"), num (whole number), pct, date, datetime,
 // and the label columns comp / gapst / progress (shown as coloured badges on screen, plain words in files).
 export const col = (key, label, type = 'text', extra) => ({ key, label, type, ...(extra || {}) });
 const fmtDay = d => (d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
@@ -220,7 +226,7 @@ const fmtTime = d => (d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', 
 export function cellText(c, v) {
   if (v == null || v === '') return c.empty || '—';
   switch (c.type) {
-    case 'avg': case 'num': return Number(v).toFixed(2);
+    case 'avg': case 'num': return String(Math.round(Number(v)));
     case 'pct': return Number(v).toFixed(1) + '%';
     case 'date': return fmtDay(v);
     case 'datetime': return fmtTime(v);
@@ -292,11 +298,17 @@ async function loadFinals(ctx, f) {
   return rows.map(r => ({ ...r, average: Number(r.average) }));
 }
 // Staff, competencies, config and per-person values: what every results report starts from.
+// Only results for skills RELEVANT to each person's role are kept (lib/importance.js); each value carries the
+// role's expected level so gaps are measured against it.
 async function resultBase(ctx, f) {
-  const [staff, finals, compById, cfg] = await Promise.all([loadStaff(ctx, f), loadFinals(ctx, f), loadCompetencies(), activeConfig()]);
+  const [staff, allFinals, compById, cfg] = await Promise.all([loadStaff(ctx, f), loadFinals(ctx, f), loadCompetencies(), activeConfig()]);
   const staffById = new Map(staff.map(s => [s.id, s]));
-  const values = personCompetencyValues(finals.filter(r => staffById.has(r.staffId)));
-  return { staff, staffById, finals, values, compById, cfg };
+  const mine = allFinals.filter(r => staffById.has(r.staffId));
+  const applies = await resolverFor(staff, mine.map(r => r.competencyId));
+  const imp = r => applies(staffById.get(r.staffId), r.competencyId);
+  const finals = mine.filter(r => imp(r).relevant).map(r => ({ ...r, expectedLevel: imp(r).expectedLevel }));
+  const values = personCompetencyValues(finals).map(v => ({ ...v, expectedLevel: imp(v).expectedLevel }));
+  return { staff, staffById, finals, values, compById, cfg, applies };
 }
 const assessmentTitles = async () => new Map((await db.assessment.findMany({ select: { id: true, title: true } })).map(a => [a.id, a.title]));
 
@@ -304,7 +316,7 @@ const assessmentTitles = async () => new Map((await db.assessment.findMany({ sel
 // Staff competency profile: every competency in this person's assigned assessments, including ones not yet assessed.
 async function staffProfile(ctx, f) {
   const columns = [col('assessment', 'Assessment'), col('competency', 'Competency'), col('category', 'Category'), col('attemptsIncluded', 'Completed attempts', 'int'), col('attemptScores', 'Attempt scores'),
-    col('average', 'Final average', 'avg', { empty: 'Not assessed' }), col('competencyStatus', 'Competency status', 'comp', { empty: 'Not assessed' }), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst', { empty: 'Not assessed' })];
+    col('average', 'Rating', 'avg', { empty: 'Not assessed' }), col('expected', 'Expected level', 'int'), col('competencyStatus', 'Competency status', 'comp', { empty: 'Not assessed' }), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst', { empty: 'Not assessed' })];
   if (!f.staffId) return { columns, rows: [], summary: [], notes: ['Choose a staff member to see their profile.'] };
   const s = await db.staffRecord.findUnique({ where: { id: f.staffId }, select: { ...STAFF_SELECT, station: { select: { name: true, locationId: true, location: { select: { name: true } } } } } });
   const [entries, finals, attempts, compById, cfg, titles] = await Promise.all([
@@ -315,15 +327,18 @@ async function staffProfile(ctx, f) {
   const ids = [...new Set([...entries.map(e => e.assessmentId), ...finals.map(r => r.assessmentId)])].filter(id => !f.assessmentId || id === f.assessmentId);
   const mapped = await db.questionCompetency.findMany({ where: { question: { version: { assessmentId: { in: ids }, status: { in: ['PUBLISHED', 'ARCHIVED'] } } } }, select: { competencyId: true, question: { select: { version: { select: { assessmentId: true } } } } } });
   const pairs = new Set([...mapped.map(m => m.question.version.assessmentId + ':' + m.competencyId), ...finals.map(r => r.assessmentId + ':' + r.competencyId)]);
+  const applies = await resolverFor([s], [...pairs].map(x => Number(x.split(':')[1])));
   const rows = [];
   for (const p of pairs) {
     const [aId, cId] = p.split(':').map(Number);
     if (!ids.includes(aId) || (f.competencyId && cId !== f.competencyId)) continue;
+    const imp = applies(s, cId);
+    if (!imp.relevant) continue; // not relevant to this person's role: never listed against them
     const fr = finals.find(r => r.assessmentId === aId && r.competencyId === cId), c = compById.get(cId) || {};
     const scores = attempts.filter(a => a.assessmentId === aId).map(a => a.results.find(r => r.competencyId === cId)).filter(Boolean).map(r => formatAverage(Number(r.score)));
-    const k = classify(fr ? Number(fr.average) : null, cfg);
+    const k = classify(fr ? Number(fr.average) : null, cfg, imp.expectedLevel);
     rows.push({ assessment: titles.get(aId) || 'Assessment ' + aId, competency: c.name, category: c.category, attemptsIncluded: fr ? fr.attemptsIncluded : 0, attemptScores: scores.length ? scores.join(', ') : null,
-      average: k.average, competencyStatus: k.competency, gap: k.gap, gapStatus: k.gapStatus });
+      average: k.average, expected: imp.expectedLevel, competencyStatus: k.competency, gap: k.gap, gapStatus: k.gapStatus });
   }
   rows.sort((a, b) => a.assessment.localeCompare(b.assessment) || String(a.competency).localeCompare(String(b.competency)));
   const n = st => rows.filter(r => r.competencyStatus === st).length, g = st => rows.filter(r => r.gapStatus === st).length;
@@ -363,12 +378,12 @@ async function attemptHistory(ctx, f) {
 // ===== REPORTS · Result reports =====
 // Final averages per person, assessment and competency, straight from FinalCompetencyResult.
 async function finalAverages(ctx, f) {
-  const columns = [...PERSON_COLS, col('assessment', 'Assessment'), col('competency', 'Competency'), col('attemptsIncluded', 'Completed attempts', 'int'), col('average', 'Final average', 'avg', { empty: 'Not assessed' }),
-    col('competencyStatus', 'Competency status', 'comp'), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst')];
+  const columns = [...PERSON_COLS, col('assessment', 'Assessment'), col('competency', 'Competency'), col('attemptsIncluded', 'Completed attempts', 'int'), col('average', 'Rating', 'avg', { empty: 'Not assessed' }),
+    col('expected', 'Expected level', 'int'), col('competencyStatus', 'Competency status', 'comp'), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst')];
   const [{ staffById, finals, compById, cfg }, titles] = await Promise.all([resultBase(ctx, f), assessmentTitles()]);
   let rows = finals.filter(r => staffById.has(r.staffId)).map(r => {
-    const k = classify(r.average, cfg);
-    return { ...personCells(staffById.get(r.staffId)), assessment: titles.get(r.assessmentId), competency: compById.get(r.competencyId)?.name, attemptsIncluded: r.attemptsIncluded, average: k.average, competencyStatus: k.competency, gap: k.gap, gapStatus: k.gapStatus, _c: k.competencyCode, _g: k.gapCode };
+    const k = classify(r.average, cfg, r.expectedLevel);
+    return { ...personCells(staffById.get(r.staffId)), assessment: titles.get(r.assessmentId), competency: compById.get(r.competencyId)?.name, attemptsIncluded: r.attemptsIncluded, average: k.average, expected: k.expected, competencyStatus: k.competency, gap: k.gap, gapStatus: k.gapStatus, _c: k.competencyCode, _g: k.gapCode };
   });
   if (f.status) rows = rows.filter(r => r._c === f.status || r._g === f.status);
   rows.sort((a, b) => a.name.localeCompare(b.name) || a.assessment.localeCompare(b.assessment) || String(a.competency).localeCompare(String(b.competency)));
@@ -384,7 +399,7 @@ async function finalAverages(ctx, f) {
 
 // ===== REPORTS · Performance reports =====
 // Department / station / grade x competency. Shared columns after the group columns.
-const PERF_COLS = [col('competency', 'Competency'), col('category', 'Category'), col('assessed', 'Staff assessed', 'int'), col('average', 'Average (mean of final averages)', 'avg', { empty: 'Not assessed' }), col('gap', 'Average gap', 'num'),
+const PERF_COLS = [col('competency', 'Competency'), col('category', 'Category'), col('assessed', 'Staff assessed', 'int'), col('average', 'Rating (mean of staff ratings)', 'avg', { empty: 'Not assessed' }), col('expected', 'Expected level', 'int'), col('gap', 'Gap', 'num'),
   col('proficient', 'Proficient', 'int'), col('competent', 'Competent', 'int'), col('notCompetent', 'Not Competent', 'int'), col('critical', 'Critical Gap', 'int'), col('moderate', 'Moderate Gap', 'int'), col('noGap', 'No Gap', 'int'), col('proficientPct', 'Proficient %', 'pct')];
 function perfSummary(staff, values, rows, groupWord) {
   const assessed = new Set(values.map(v => v.staffId)).size, sum = k => rows.reduce((a, r) => a + r[k], 0);
@@ -414,7 +429,7 @@ async function gapAnalysisReport(ctx, f) {
   const { staff, values, compById, cfg } = await resultBase(ctx, f);
   const rows = gapAnalysis(values, compById, cfg);
   const top = rows[0];
-  return { columns: [col('priority', 'Priority', 'int'), col('competency', 'Competency'), col('category', 'Category'), col('assessed', 'Staff assessed', 'int'), col('average', 'Average (mean of final averages)', 'avg'), col('gap', 'Average gap', 'num'),
+  return { columns: [col('priority', 'Priority', 'int'), col('competency', 'Competency'), col('category', 'Category'), col('assessed', 'Staff assessed', 'int'), col('average', 'Rating (mean of staff ratings)', 'avg'), col('expected', 'Expected level', 'int'), col('gap', 'Gap', 'num'),
     col('critical', 'Critical Gap', 'int'), col('moderate', 'Moderate Gap', 'int'), col('noGap', 'No Gap', 'int'), col('withGapPct', 'Staff with a gap', 'pct')], rows, summary: [
     { label: 'Competencies with results', value: rows.length },
     { label: 'Staff assessed', value: new Set(values.map(v => v.staffId)).size, sub: 'of ' + staff.length + ' active staff in scope' },
@@ -426,13 +441,13 @@ async function gapsReport(ctx, f) {
   const { staffById, values, compById, cfg } = await resultBase(ctx, f);
   const rows = [];
   for (const v of values) {
-    const k = classify(v.average, cfg);
+    const k = classify(v.average, cfg, v.expectedLevel);
     if (!['CRITICAL', 'MODERATE'].includes(k.gapCode) || (f.status && k.gapCode !== f.status)) continue;
-    rows.push({ ...personCells(staffById.get(v.staffId)), competency: compById.get(v.competencyId)?.name, attemptsIncluded: v.attemptsIncluded, average: k.average, gap: k.gap, gapStatus: k.gapStatus, competencyStatus: k.competency, _o: k.gapCode === 'CRITICAL' ? 0 : 1, _a: v.average });
+    rows.push({ ...personCells(staffById.get(v.staffId)), competency: compById.get(v.competencyId)?.name, attemptsIncluded: v.attemptsIncluded, average: k.average, expected: k.expected, gap: k.gap, gapStatus: k.gapStatus, competencyStatus: k.competency, _o: k.gapCode === 'CRITICAL' ? 0 : 1, _a: v.average });
   }
   rows.sort((a, b) => a._o - b._o || a._a - b._a || a.name.localeCompare(b.name));
   const crit = rows.filter(r => r._o === 0);
-  return { columns: [...PERSON_COLS, col('competency', 'Competency'), col('attemptsIncluded', 'Completed attempts', 'int'), col('average', 'Final average', 'avg'), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst'), col('competencyStatus', 'Competency status', 'comp')],
+  return { columns: [...PERSON_COLS, col('competency', 'Competency'), col('attemptsIncluded', 'Completed attempts', 'int'), col('average', 'Current rating', 'avg'), col('expected', 'Expected level', 'int'), col('gap', 'Gap', 'num'), col('gapStatus', 'Gap status', 'gapst'), col('competencyStatus', 'Competency status', 'comp')],
     rows: rows.map(({ _o, _a, ...r }) => r), summary: [
       { label: 'Critical Gaps', value: crit.length, sub: new Set(crit.map(r => r.staffId)).size + ' staff', tone: crit.length ? 'bad' : undefined },
       { label: 'Moderate Gaps', value: rows.length - crit.length, sub: new Set(rows.filter(r => r._o === 1).map(r => r.staffId)).size + ' staff' },
@@ -450,7 +465,7 @@ async function proficiencyReport(ctx, f) {
   return { columns: [...PERSON_COLS, col('assessed', 'Competencies assessed', 'int'), col('proficient', 'Proficient', 'int'), col('competent', 'Competent', 'int'), col('notCompetent', 'Not Competent', 'int'), col('proficientPct', 'Proficient %', 'pct'), col('attained', 'Proficient in every competency assessed')],
     rows, summary: [
       { label: 'Staff', value: rows.length, sub: assessed.length + ' with results' },
-      { label: 'Attained proficiency', value: attained.length, sub: 'Proficient (5.00) in every competency assessed' },
+      { label: 'Attained proficiency', value: attained.length, sub: 'Proficient (5) in every relevant competency assessed' },
       { label: 'Proficient results', value: rows.reduce((a, r) => a + r.proficient, 0), sub: 'of ' + rows.reduce((a, r) => a + r.assessed, 0) + ' competency results' },
       { label: 'Not assessed', value: rows.length - assessed.length },
     ] };

@@ -606,7 +606,7 @@ function SettingsTab({ data, editable, reload, toast, id, me }) {
       <Card title="Where the rest is set">
         <div style={{ display: 'grid', gap: '8px', fontSize: '13px', color: '#374151', lineHeight: 1.5 }}>
           <div><b>Later changes to who takes it and deadlines:</b> Assignments & Deadlines, once this assessment is published.</div>
-          <div><b>Scoring:</b> each question earns its points; results are worked out per competency on the 0–5 scale using the active scoring configuration (Competent from 4.00, Proficient at 5.00).</div>
+          <div><b>Scoring:</b> each question earns its points; results are worked out per competency on the 0–5 scale using the active scoring configuration (whole-number ratings; Competent from 4, Proficient at 5). Only skills relevant to each person's role count.</div>
           <div><b>Competency category:</b> {data.measured.length ? [...new Set(data.measured.map(c => c.category + ' · ' + c.group))].join(', ') : 'set by the competencies the questions are mapped to.'}</div>
           <div><b>Created:</b> {fmtDateTime(data.assessment.createdAt)} by {data.assessment.createdBy}</div>
         </div>

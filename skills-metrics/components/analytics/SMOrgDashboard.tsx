@@ -99,13 +99,14 @@ function Overview({ me, go }) {
         <KpiTile label="Outstanding" value={c.outstanding} sub={c.overdue + ' overdue'} subColor={c.overdue ? '#b91c1c' : undefined} onClick={c.overdue ? team({ status: 'OVERDUE' }) : undefined} />
         <KpiTile label="Critical Gaps" value={s.results.critical} sub={s.peopleWithCritical + ' people affected'} subColor={s.results.critical ? '#b91c1c' : undefined} onClick={s.peopleWithCritical ? team({ gap: 'CRITICAL' }) : undefined} />
         <KpiTile label="Proficient results" value={s.results.proficient} sub={'of ' + s.results.assessed + ' competency results'} />
-        <KpiTile label="Overall average" value={s.overallDisplay} sub="mean of every final average" />
+        <KpiTile label="Overall rating" value={s.overallDisplay} sub="out of 5 · relevant skills only" />
       </div>
+      <SkillsOverview k={d.skills} go={go} canOpen={perms.includes('staff-evals.report')} />
       <div style={grid('320px')}>
-        <Card title="Gap status" sub="Every person × competency final result">
+        <Card title="Gap status" sub="Every person × relevant skill rating">
           {s.results.assessed ? <StackBar parts={gapParts(s.results)} /> : <EmptyState title="No results yet" text="Results appear once people complete assessments." />}
         </Card>
-        <Card title="Competent and Proficient" sub="Competent from 4.00 · Proficient at 5.00">
+        <Card title="Competent and Proficient" sub="Competent from 4 · Proficient at 5 (whole-number ratings)">
           {s.results.assessed ? <StackBar parts={statusParts(s.results)} /> : <EmptyState title="No results yet" />}
         </Card>
       </div>
@@ -134,6 +135,56 @@ function Overview({ me, go }) {
   );
 }
 
+// ===== DASHBOARDS · Skills overview =====
+// The four views from the Skills Assessment System update (Nov 2026): A. top skills, B. top departments,
+// C. individuals with skills gaps, D. departments with skills gaps. Figures come from GET /api/dashboard/org
+// (analytics.js skillsOverview): only skills relevant to each person's role, whole-number ratings throughout.
+const RATING = { font: "700 13px 'JetBrains Mono',monospace" };
+const Rank = ({ n }) => <span style={{ display: 'inline-flex', width: '22px', height: '22px', borderRadius: '999px', background: n <= 3 ? '#15904c' : '#eef0f3', color: n <= 3 ? '#fff' : '#374151', font: '700 11px Inter,sans-serif', alignItems: 'center', justifyContent: 'center' }}>{n}</span>;
+// "current → expected" pill, coloured by gap status (text carries the meaning; colour supports it).
+const GapPill = ({ g }) => { const c = GAP_COLOURS[g.gapStatus]; return <span title={g.name + ': ' + g.current + ' of an expected ' + g.expected + ' (' + GAP_LABEL[g.gapStatus] + ')'} style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', padding: '3px 8px', borderRadius: '8px', background: c[0], color: '#111827', fontSize: '12px', border: '1px solid ' + c[1] }}>
+  <span style={{ fontWeight: 600 }}>{g.name}</span><span style={{ font: "600 12px 'JetBrains Mono',monospace", color: c[1] }}>{g.current} → {g.expected}</span></span>; };
+function SkillsOverview({ k, go, canOpen }) {
+  if (!k) return null;
+  const empty = <EmptyState title="No results yet" text="Figures appear once people complete assessments in skills relevant to their roles." />;
+  return <>
+    <div style={grid('340px')}>
+      <Card title="Top skills" sub="Highest-rated skills across the organisation · whole numbers out of 5">
+        <HBars max={5} rows={k.topSkills.map(s => ({ key: s.competencyId, label: s.rank + '. ' + s.name, sub: s.assessed + (s.assessed === 1 ? ' person' : ' people'), value: s.rating, display: String(s.rating), color: COMPETENCY_COLOURS[s.rating >= 5 ? 'PROFICIENT' : s.rating >= 4 ? 'COMPETENT' : 'NOT_COMPETENT'][1] }))} empty={empty} />
+      </Card>
+      <Card title="Top departments" sub="Ranked by overall skills rating (relevant skills only)">
+        {k.topDepartments.length ? <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {k.topDepartments.map(x => <div key={x.name} style={{ display: 'grid', gridTemplateColumns: '24px minmax(0,1fr) auto', gap: '10px', alignItems: 'center' }}>
+            <Rank n={x.rank} /><div style={{ minWidth: 0 }}><div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.name}</div><div style={{ fontSize: '11.5px', color: '#6b7280' }}>{x.peopleAssessed} of {x.people} staff assessed · {x.skillsAssessed} skills</div></div>
+            <span style={RATING}>{x.rating} / 5</span></div>)}
+        </div> : empty}
+      </Card>
+    </div>
+    <Card title="Individuals with skills gaps" flush
+      sub={'Current rating → expected level for their role, in skills relevant to that role only' + (k.individualsWithGapsTotal > k.individualsWithGaps.length ? ' · showing ' + k.individualsWithGaps.length + ' of ' + k.individualsWithGapsTotal : '')}
+      actions={<Legend items={[[GAP_COLOURS.CRITICAL[1], 'Critical Gap'], [GAP_COLOURS.MODERATE[1], 'Moderate Gap']]} />}>
+      <DataTable minWidth={760} rowKey={r => r.id} rows={k.individualsWithGaps} empty={<EmptyState icon="icon-party-popper" title="No skills gaps" text="Everyone assessed meets the expected level in the skills relevant to their role." />}
+        columns={[
+          { key: 'name', label: 'Name', render: r => <div>{canOpen ? <button type="button" onClick={() => go('report', undefined, r.id)} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: '#127a42', font: '600 13px Inter,sans-serif', textAlign: 'left' }}>{r.name}</button> : <b>{r.name}</b>}<div style={{ fontSize: '11.5px', color: '#6b7280' }}>{r.staffNo}{r.grade ? ' · ' + r.grade : ''}</div></div> },
+          { key: 'department', label: 'Department', render: r => r.department || '—' },
+          { key: 'gaps', label: 'Skills needing improvement (current → expected)', render: r => <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>{r.gaps.map(g => <GapPill key={g.competencyId} g={g} />)}</div> },
+          { key: 'critical', label: 'Critical', align: 'center', render: r => r.critical ? <GapStatusBadge gap="CRITICAL" /> : <span style={{ color: '#6b7280' }}>0</span> },
+        ]} />
+    </Card>
+    <Card title="Departments with skills gaps" sub="Relevant skill gaps combined per department · “Training needed” = half or more of the assessed staff have the gap, or anyone has a Critical Gap" flush>
+      <DataTable minWidth={760} rowKey={r => r.name} rows={k.departmentGaps} empty={<EmptyState icon="icon-party-popper" title="No department has a skills gap" />}
+        columns={[
+          { key: 'name', label: 'Department', render: r => <div><b>{r.name}</b><div style={{ fontSize: '11.5px', color: '#6b7280' }}>{r.affectedEmployees} of {r.peopleAssessed} assessed staff affected</div></div> },
+          { key: 'skills', label: 'Skills with gaps (staff affected)', render: r => <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>{r.skills.map(s => <span key={s.competencyId} title={s.name + ': ' + s.affected + ' of ' + s.assessed + ' staff below the expected level (' + s.critical + ' Critical) · department rating ' + s.rating + ' of ' + s.expected}
+            style={{ display: 'inline-flex', gap: '6px', alignItems: 'center', padding: '3px 8px', borderRadius: '8px', fontSize: '12px', background: s.trainingRequired ? GAP_COLOURS.CRITICAL[0] : '#f3f4f6', border: '1px solid ' + (s.trainingRequired ? GAP_COLOURS.CRITICAL[1] : '#e5e7eb') }}>
+            <span style={{ fontWeight: 600 }}>{s.name}</span><span style={{ font: "600 12px 'JetBrains Mono',monospace" }}>{s.affected}</span>{s.trainingRequired ? <span style={{ fontSize: '10.5px', fontWeight: 700, color: GAP_COLOURS.CRITICAL[1] }}>TRAINING NEEDED</span> : null}</span>)}</div> },
+          { key: 'affectedEmployees', label: 'Employees affected', align: 'center', render: r => <span style={RATING}>{r.affectedEmployees}</span> },
+          { key: 'trainingAreas', label: 'Training areas', align: 'center', render: r => r.trainingAreas ? <Badge bg={GAP_COLOURS.CRITICAL[1]} fg="#fff">{r.trainingAreas}</Badge> : <span style={{ color: '#6b7280' }}>0</span> },
+        ]} />
+    </Card>
+  </>;
+}
+
 // ===== DASHBOARDS · Departments =====
 function Departments({ me, go, vw }) {
   const [assessmentId, setA] = useState('All');
@@ -148,9 +199,9 @@ function Departments({ me, go, vw }) {
       {!rows.length ? <Card><EmptyState icon="icon-building-2" title="No departments in your scope" /></Card> : <>
         <div style={grid('320px')}>
           <Card title="Completion rate"><HBars rows={rows.map(r => ({ key: r.name, label: r.name, sub: r.completion.completed + ' of ' + r.completion.open, value: r.completion.rate || 0, display: pct(r.completion.rate), onClick: canTeam && r.id ? () => goTeam(go, { departmentId: String(r.id) }) : undefined }))} /></Card>
-          <Card title="Overall average" sub="Out of 5 · Competent from 4.00">
+          <Card title="Overall rating" sub="Out of 5 · relevant skills only · Competent from 4">
             <HBars max={5} rows={rows.map(r => ({ key: r.name, label: r.name, sub: r.peopleAssessed + ' assessed', value: r.results.overall || 0, display: r.overallDisplay, color: r.results.overall == null ? '#e5e7eb' : r.results.overall >= 4 ? '#1d4ed8' : '#b91c1c' }))} />
-            <div style={{ marginTop: '10px' }}><Legend items={[['#1d4ed8', 'Competent or above (4.00+)'], ['#b91c1c', 'Below Competent']]} /></div>
+            <div style={{ marginTop: '10px' }}><Legend items={[['#1d4ed8', 'Competent or above (4+)'], ['#b91c1c', 'Below Competent']]} /></div>
           </Card>
         </div>
         <Card title="Department comparison" flush>
@@ -189,7 +240,7 @@ function Heatmap({ me, go, vw }) {
     <Page>
       <PageHeader title="Dashboards" description="Average final result for each competency, coloured by gap status. Select a cell to see the people behind it." filters={filters} />
       <Card title={'Gap heatmap · by ' + d.by} sub={d.rows.length + (d.rows.length === 1 ? ' group · ' : ' groups · ') + d.competencies.length + ' competencies'} flush
-        actions={<div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}><Legend items={[[GAP_COLOURS.CRITICAL[1], 'Critical Gap (below 2.50)'], [GAP_COLOURS.MODERATE[1], 'Moderate Gap (2.50–4.99)'], [GAP_COLOURS.NONE[1], 'No Gap (5.00)']]} /><span style={{ fontSize: '11.5px', color: '#6b7280' }}>Deeper shade = lower average · “crit” = people with a Critical Gap · “ppl” = people assessed</span></div>}>
+        actions={<div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}><Legend items={[[GAP_COLOURS.CRITICAL[1], 'Critical Gap (3+ below expected)'], [GAP_COLOURS.MODERATE[1], 'Moderate Gap (1–2 below)'], [GAP_COLOURS.NONE[1], 'No Gap (at expected level)']]} /><span style={{ fontSize: '11.5px', color: '#6b7280' }}>Deeper shade = lower average · “crit” = people with a Critical Gap · “ppl” = people assessed</span></div>}>
         {d.rows.length && d.competencies.length ? <HeatTable rows={d.rows} comps={d.competencies} vw={vw} onCell={canTeam ? (r, c) => setCell({ r, c, by: d.by }) : undefined} />
           : <EmptyState icon="icon-grid-3x3" title="No results to map yet" text="The heatmap fills in once people in your scope complete assessments." />}
       </Card>

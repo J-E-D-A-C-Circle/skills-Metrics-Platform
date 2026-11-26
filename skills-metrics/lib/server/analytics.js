@@ -17,8 +17,14 @@
 //     = the plain mean of each person's final average for that competency. People without a result are left
 //     out (never counted as 0). A group's "overall average" = the plain mean of every person × competency
 //     final average in the group.
-//   - Competent / Proficient and gap status are worked out from the UNROUNDED average with the newest active
-//     ScoringConfig (lib/scoring.js), so every screen classifies a value the same way.
+//   - ROLE RELEVANCE (Nov 2026): only skills relevant to the person's role (lib/importance.js: importance 2+ set by
+//     the HOD, or the default rule) count. Irrelevant skills are dropped before ANY figure is worked out, so they
+//     never lower a person's, a department's or the organisation's ratings or add to gap counts.
+//   - WHOLE NUMBERS (Nov 2026): a person's rating for a competency is their combined average rounded once to a
+//     whole number (lib/scoring.js wholeRating). Statuses, gaps and every group average are built from those whole
+//     ratings and rounded again, so no decimal is ever shown or classified.
+//   - Gap = the role's expected level minus the rating (lib/scoring.js gapStatus with expected); the
+//     organisation-wide "current importance" on a competency is OFF and never used.
 //   - Progress (Not started / In progress / Completed / Overdue / Upcoming), deadlines with extensions and the
 //     completion-rate denominator follow lib/server/assigned.js: completion rate = people-assessments with at
 //     least one completed attempt ÷ people-assessments assigned and already open (start date reached).
@@ -27,7 +33,8 @@ import 'server-only';
 import { db } from './db';
 import { staffWhere } from './scope';
 import { deadlineFor, progressStatus, attemptsUsed, attemptsCompleted, resultsReleased, assessmentsForStaff, PROGRESS_LABEL } from './assigned';
-import { competencyStatus, gapStatus, gapValue, formatAverage, DEFAULT_CONFIG, COMPETENCY_LABEL, GAP_LABEL } from '../scoring';
+import { competencyStatus, gapStatus, gapValue, formatAverage, wholeRating, meanRating, DEFAULT_CONFIG, COMPETENCY_LABEL, GAP_LABEL } from '../scoring';
+import { resolverFor } from './importance';
 
 // ===== ANALYTICS · Scoring configuration =====
 // The newest active ScoringConfig as plain numbers (falls back to the defaults in lib/scoring.js).
@@ -102,11 +109,16 @@ export function completionStats(items) {
 
 // ===== ANALYTICS · Person results =====
 // rows: FinalCompetencyResult rows for ONE person ({ competencyId, assessmentId, average, attemptsIncluded }).
-// Returns { [competencyId]: { average, attemptsIncluded, assessments, competencyStatus, gapStatus, gap } }.
-// Several assessments of the same competency are combined as the average of all their completed attempts.
-export function personResults(rows, cfg = DEFAULT_CONFIG) {
+// applies(competencyId) -> { relevant, expectedLevel, importance, source } (lib/importance.js); left out = every
+// competency counts at the configured required level (used by tests and old callers).
+// Returns { [competencyId]: { average (whole rating), expectedLevel, importance, attemptsIncluded, assessments,
+//   competencyStatus, gapStatus, gap } } for RELEVANT competencies only.
+// Several assessments of the same competency are combined as the average of all their completed attempts, then
+// rounded once to a whole rating.
+export function personResults(rows, cfg = DEFAULT_CONFIG, applies) {
   const acc = {};
   for (const r of rows) {
+    if (applies && !applies(r.competencyId).relevant) continue;
     const avg = Number(r.average), n = Number(r.attemptsIncluded) || 0;
     if (!Number.isFinite(avg) || n <= 0) continue;
     const a = acc[r.competencyId] || (acc[r.competencyId] = { sum: 0, n: 0, assessments: [] });
@@ -114,8 +126,10 @@ export function personResults(rows, cfg = DEFAULT_CONFIG) {
   }
   const out = {};
   for (const [cid, a] of Object.entries(acc)) {
-    const average = a.sum / a.n;
-    out[cid] = { average, attemptsIncluded: a.n, assessments: a.assessments, competencyStatus: competencyStatus(average, cfg), gapStatus: gapStatus(average, cfg), gap: gapValue(average, cfg) };
+    const average = wholeRating(a.sum / a.n), imp = applies ? applies(Number(cid)) : null;
+    const expectedLevel = imp ? imp.expectedLevel : wholeRating(cfg.requiredLevel ?? DEFAULT_CONFIG.requiredLevel);
+    out[cid] = { average, expectedLevel, importance: imp ? imp.importance : null, importanceSource: imp ? imp.source : null, attemptsIncluded: a.n, assessments: a.assessments,
+      competencyStatus: competencyStatus(average, cfg), gapStatus: gapStatus(average, cfg, expectedLevel), gap: gapValue(average, cfg, expectedLevel) };
   }
   return out;
 }
@@ -128,7 +142,7 @@ export function resultCounts(results) {
     if (r.gapStatus === 'CRITICAL') c.critical++; else if (r.gapStatus === 'MODERATE') c.moderate++; else if (r.gapStatus === 'NONE') c.none++;
     if (r.competencyStatus === 'NOT_COMPETENT') c.notCompetent++; else if (r.competencyStatus === 'COMPETENT') c.competent++; else if (r.competencyStatus === 'PROFICIENT') c.proficient++;
   }
-  if (list.length) c.overall = list.reduce((s, r) => s + r.average, 0) / list.length;
+  if (list.length) c.overall = meanRating(list.map(r => r.average));
   return c;
 }
 
@@ -136,18 +150,19 @@ export function resultCounts(results) {
 // people: [{ results: { [cid]: personResult } }]. GROUP AVERAGE RULE (see the file header): the mean of the
 // people's final averages for that competency; people not assessed are left out.
 export function competencyStats(people, competencyId, cfg = DEFAULT_CONFIG) {
-  const s = { competencyId: Number(competencyId), assessed: 0, average: null, critical: 0, moderate: 0, none: 0, notCompetent: 0, competent: 0, proficient: 0 };
-  let sum = 0;
+  const s = { competencyId: Number(competencyId), assessed: 0, average: null, expectedLevel: null, critical: 0, moderate: 0, none: 0, notCompetent: 0, competent: 0, proficient: 0 };
+  const ratings = [], expected = [];
   for (const p of people) {
     const r = p.results && p.results[competencyId];
     if (!r) continue;
-    s.assessed++; sum += r.average;
+    s.assessed++; ratings.push(r.average); expected.push(r.expectedLevel ?? cfg.requiredLevel);
     if (r.gapStatus === 'CRITICAL') s.critical++; else if (r.gapStatus === 'MODERATE') s.moderate++; else if (r.gapStatus === 'NONE') s.none++;
     if (r.competencyStatus === 'NOT_COMPETENT') s.notCompetent++; else if (r.competencyStatus === 'COMPETENT') s.competent++; else if (r.competencyStatus === 'PROFICIENT') s.proficient++;
   }
   if (s.assessed) {
-    s.average = sum / s.assessed;
-    s.competencyStatus = competencyStatus(s.average, cfg); s.gapStatus = gapStatus(s.average, cfg); s.gap = gapValue(s.average, cfg);
+    // Whole-number group rating and the group's typical expected level (both means of whole numbers, rounded).
+    s.average = meanRating(ratings); s.expectedLevel = meanRating(expected);
+    s.competencyStatus = competencyStatus(s.average, cfg); s.gapStatus = gapStatus(s.average, cfg, s.expectedLevel); s.gap = gapValue(s.average, cfg, s.expectedLevel);
   }
   return s;
 }
@@ -208,8 +223,47 @@ export const GROUP_KEYS = {
 // People needing development in one competency: Critical first, then Moderate, lowest average first.
 export function needingDevelopment(people, competencyId) {
   return people.filter(p => ['CRITICAL', 'MODERATE'].includes(p.results[competencyId]?.gapStatus))
-    .map(p => { const r = p.results[competencyId]; return { id: p.id, staffNo: p.staffNo, name: p.name, department: p.department, grade: p.grade, average: r.average, display: formatAverage(r.average), gapStatus: r.gapStatus, competencyStatus: r.competencyStatus, attemptsIncluded: r.attemptsIncluded }; })
+    .map(p => { const r = p.results[competencyId]; return { id: p.id, staffNo: p.staffNo, name: p.name, department: p.department, grade: p.grade, average: r.average, expectedLevel: r.expectedLevel, gap: r.gap, display: formatAverage(r.average), gapStatus: r.gapStatus, competencyStatus: r.competencyStatus, attemptsIncluded: r.attemptsIncluded }; })
     .sort((a, b) => (a.gapStatus === b.gapStatus ? 0 : a.gapStatus === 'CRITICAL' ? -1 : 1) || a.average - b.average || a.name.localeCompare(b.name));
+}
+
+// ===== ANALYTICS · Skills dashboard =====
+// The four dashboard views from the Skills Assessment System update (Nov 2026). people come from loadScope, so
+// every figure already covers only skills relevant to each person's role and uses whole-number ratings.
+// A department needs training on a skill when at least this share of its assessed staff have a gap in it, or anyone
+// has a Critical Gap; otherwise individual coaching is enough.
+export const DEPT_TRAINING_SHARE = 0.5;
+export function skillsOverview(people, competencies, cfg = DEFAULT_CONFIG, { limit = 10, peopleLimit = 50 } = {}) {
+  const compById = new Map(competencies.map(c => [c.id, c]));
+  const nameOf = id => compById.get(Number(id))?.name || 'Competency ' + id;
+  // A. Top skills: highest whole-number group rating, then the most people assessed.
+  const stats = statsFor(people, competencies, cfg).filter(s => s.assessed);
+  const topSkills = [...stats].sort((a, b) => b.average - a.average || b.assessed - a.assessed || a.name.localeCompare(b.name)).slice(0, limit)
+    .map((s, i) => ({ rank: i + 1, competencyId: s.competencyId, name: s.name, category: s.category, rating: s.average, assessed: s.assessed, proficient: s.proficient }));
+  // B. Top departments: overall rating = mean of every relevant person × skill rating in the department.
+  const depts = groupPeople(people, GROUP_KEYS.department, competencies, cfg).filter(g => g.results.assessed);
+  const topDepartments = [...depts].sort((a, b) => b.results.overall - a.results.overall || b.peopleAssessed - a.peopleAssessed || String(a.name).localeCompare(String(b.name)))
+    .map((g, i) => ({ rank: i + 1, id: g.id, name: g.name, rating: g.results.overall, people: g.people, peopleAssessed: g.peopleAssessed, skillsAssessed: Object.values(g.competencies).filter(c => c.assessed).length }));
+  // C. Individuals with gaps: only relevant skills, current rating vs the expected level for their role.
+  const withGaps = people.map(p => {
+    const gaps = Object.entries(p.results || {}).filter(([, r]) => r.gapStatus && r.gapStatus !== 'NONE')
+      .map(([cid, r]) => ({ competencyId: Number(cid), name: nameOf(cid), current: r.average, expected: r.expectedLevel, gap: r.gap, gapStatus: r.gapStatus, importance: r.importance }))
+      .sort((a, b) => b.gap - a.gap || (b.importance ?? 0) - (a.importance ?? 0) || a.name.localeCompare(b.name));
+    return { id: p.id, staffNo: p.staffNo, name: p.name, department: p.department, departmentId: p.departmentId, grade: p.grade,
+      critical: gaps.filter(g => g.gapStatus === 'CRITICAL').length, totalGap: gaps.reduce((a, g) => a + g.gap, 0), gaps };
+  }).filter(p => p.gaps.length).sort((a, b) => b.critical - a.critical || b.totalGap - a.totalGap || a.name.localeCompare(b.name));
+  // D. Departments with gaps: per skill, how many of the department's staff have a gap, and where training is needed.
+  const departmentGaps = depts.map(g => {
+    const members = people.filter(p => (p.departmentId ?? null) === (g.id ?? null));
+    const skills = Object.values(g.competencies).filter(c => c.assessed && c.critical + c.moderate > 0).map(c => {
+      const affected = c.critical + c.moderate, share = affected / c.assessed;
+      return { competencyId: c.competencyId, name: nameOf(c.competencyId), affected, assessed: c.assessed, critical: c.critical, moderate: c.moderate, rating: c.average, expected: c.expectedLevel,
+        share, trainingRequired: share >= DEPT_TRAINING_SHARE || c.critical > 0 };
+    }).sort((a, b) => Number(b.trainingRequired) - Number(a.trainingRequired) || b.affected - a.affected || b.critical - a.critical || a.name.localeCompare(b.name));
+    const affectedEmployees = members.filter(p => Object.values(p.results || {}).some(r => r.gapStatus && r.gapStatus !== 'NONE')).length;
+    return { id: g.id, name: g.name, people: g.people, peopleAssessed: g.peopleAssessed, affectedEmployees, skillsWithGaps: skills.length, trainingAreas: skills.filter(s => s.trainingRequired).length, skills };
+  }).filter(d => d.skills.length).sort((a, b) => b.trainingAreas - a.trainingAreas || b.affectedEmployees - a.affectedEmployees || String(a.name).localeCompare(String(b.name)));
+  return { topSkills, topDepartments, individualsWithGaps: withGaps.slice(0, peopleLimit), individualsWithGapsTotal: withGaps.length, departmentGaps };
 }
 
 // ===== ANALYTICS · Rows & filters =====
@@ -241,7 +295,7 @@ export function sortPeople(list, key = 'name', dir = 'asc', f = {}) {
 }
 // The JSON row for one person (results keyed by competency id, values ready to show).
 export function personRow(p) {
-  const results = Object.fromEntries(Object.entries(p.results).map(([cid, r]) => [cid, { average: r.average, display: formatAverage(r.average), attemptsIncluded: r.attemptsIncluded, competencyStatus: r.competencyStatus, gapStatus: r.gapStatus, gap: r.gap }]));
+  const results = Object.fromEntries(Object.entries(p.results).map(([cid, r]) => [cid, { average: r.average, display: formatAverage(r.average), expectedLevel: r.expectedLevel, importance: r.importance, attemptsIncluded: r.attemptsIncluded, competencyStatus: r.competencyStatus, gapStatus: r.gapStatus, gap: r.gap }]));
   const outstanding = p.progress.filter(x => ['NOT_STARTED', 'IN_PROGRESS', 'OVERDUE'].includes(x.status));
   const nextDeadline = outstanding.map(x => x.deadline).sort((a, b) => a - b)[0] || null;
   return { id: p.id, staffNo: p.staffNo, name: p.name, designation: p.designation, department: p.department, departmentId: p.departmentId, grade: p.grade, gradeId: p.gradeId, station: p.station, location: p.location,
@@ -273,9 +327,10 @@ export async function loadScope(ctx, filters = {}, tx = db) {
     tx.finalCompetencyResult.findMany({ where: { staffId: { in: ids }, ...(f.assessmentId ? { assessmentId: f.assessmentId } : {}), ...(f.competencyId ? { competencyId: f.competencyId } : {}) }, select: { staffId: true, assessmentId: true, competencyId: true, average: true, attemptsIncluded: true } }),
   ]) : [[], []];
   const attemptsBy = groupBy(attempts, 'staffId'), finalsBy = groupBy(finals, 'staffId');
+  const applies = await resolverFor(staff, finals.map(r => r.competencyId), tx);
   const people = staff.map(s => {
     const progress = progressFor(entriesFor(s, assignments), attemptsBy.get(s.id) || [], now);
-    const results = personResults(finalsBy.get(s.id) || [], cfg);
+    const results = personResults(finalsBy.get(s.id) || [], cfg, cid => applies(s, cid));
     return { id: s.id, staffNo: s.staffNo, name: fullName(s), designation: s.designation, department: s.department?.name || null, departmentId: s.departmentId, grade: s.grade?.name || null, gradeId: s.gradeId,
       station: s.station?.name || null, stationId: s.stationId, location: s.station?.location?.name || null, supervisorId: s.supervisorId,
       progress, status: overallStatus(progress), results, counts: resultCounts(results), attempts: attemptsBy.get(s.id) || [] };
@@ -339,6 +394,8 @@ export async function personProfile(staffId, { own = false } = {}, tx = db) {
     tx.finalCompetencyResult.findMany({ where: { staffId }, select: { assessmentId: true, competencyId: true, average: true, attemptsIncluded: true, computedAt: true } }),
   ]);
   const progress = progressFor(entries, attempts, now);
+  const appliesTo = await resolverFor([s], [...finals.map(r => r.competencyId), ...attempts.flatMap(a => a.results.map(r => r.competencyId))], tx);
+  const applies = cid => appliesTo(s, cid);
   const entryOf = id => entries.find(e => e.assessmentId === id) || null;
   const asmts = new Map();
   for (const e of entries) asmts.set(e.assessmentId, e.assessment);
@@ -347,11 +404,13 @@ export async function personProfile(staffId, { own = false } = {}, tx = db) {
   const visibleFinals = finals.filter(r => released(r.assessmentId));
   const cids = [...new Set([...finals.map(r => r.competencyId), ...attempts.flatMap(a => a.results.map(r => r.competencyId))])];
   const comps = cids.length ? await tx.competency.findMany({ where: { id: { in: cids } }, include: { category: true } }) : [];
-  const compOf = Object.fromEntries(comps.map(c => [c.id, { id: c.id, name: c.name, short: c.short, category: c.category?.name, group: c.category?.group, importance: c.importance, requiredLevel: c.requiredLevel == null ? null : Number(c.requiredLevel) }]));
-  const show = r => ({ average: r.average, display: formatAverage(r.average), attemptsIncluded: r.attemptsIncluded, competencyStatus: r.competencyStatus, gapStatus: r.gapStatus, gap: r.gap,
+  const compOf = Object.fromEntries(comps.map(c => [c.id, { id: c.id, name: c.name, short: c.short, category: c.category?.name, group: c.category?.group, requiredLevel: wholeRating(c.requiredLevel == null ? null : Number(c.requiredLevel)) }]));
+  const show = r => ({ average: r.average, display: formatAverage(r.average), expectedLevel: r.expectedLevel, importance: r.importance, importanceSource: r.importanceSource, attemptsIncluded: r.attemptsIncluded, competencyStatus: r.competencyStatus, gapStatus: r.gapStatus, gap: r.gap,
     competencyLabel: COMPETENCY_LABEL[r.competencyStatus], gapLabel: GAP_LABEL[r.gapStatus] });
   // Combined over every (released) assessment, one row per competency.
-  const combined = personResults(visibleFinals, cfg);
+  const combined = personResults(visibleFinals, cfg, applies);
+  // Skills with results that are NOT relevant to the person's role: listed for transparency, never counted.
+  const notRelevant = [...new Set(visibleFinals.map(r => r.competencyId))].filter(cid => !applies(cid).relevant).map(cid => compOf[cid] || { id: cid, name: 'Competency ' + cid });
   const results = Object.entries(combined).map(([cid, r]) => ({ competency: compOf[cid] || { id: Number(cid), name: 'Competency ' + cid }, ...show(r) }))
     .sort((a, b) => a.average - b.average || a.competency.name.localeCompare(b.competency.name));
   // Per assessment: progress, attempts and that assessment's final results.
@@ -359,7 +418,7 @@ export async function personProfile(staffId, { own = false } = {}, tx = db) {
     const p = progress.find(x => x.assessmentId === id);
     const mine = attempts.filter(a => a.assessmentId === id);
     const ok = released(id);
-    const rows = ok ? Object.entries(personResults(finals.filter(r => r.assessmentId === id), cfg)).map(([cid, r]) => ({ competency: compOf[cid] || { id: Number(cid), name: 'Competency ' + cid }, ...show(r) })).sort((a, b) => a.competency.name.localeCompare(b.competency.name)) : [];
+    const rows = ok ? Object.entries(personResults(finals.filter(r => r.assessmentId === id), cfg, applies)).map(([cid, r]) => ({ competency: compOf[cid] || { id: Number(cid), name: 'Competency ' + cid }, ...show(r) })).sort((a, b) => a.competency.name.localeCompare(b.competency.name)) : [];
     return { id, title: asm?.title || 'Assessment', assigned: !!p, status: p ? p.status : (mine.some(a => a.status === 'COMPLETED') ? 'COMPLETED' : 'NOT_ASSIGNED'),
       statusLabel: p ? p.statusLabel : 'No longer assigned', startsAt: p?.startsAt || null, deadline: p?.deadline || null, maxAttempts: p?.maxAttempts ?? null,
       used: attemptsUsed(mine), completed: attemptsCompleted(mine), remaining: p ? p.remaining : 0, released: ok, results: rows,
@@ -369,7 +428,7 @@ export async function personProfile(staffId, { own = false } = {}, tx = db) {
     const ok = released(a.assessmentId) && a.status === 'COMPLETED';
     return { id: a.id, assessmentId: a.assessmentId, title: a.assessment?.title || 'Assessment', attemptNo: a.attemptNo, versionNo: a.version?.versionNo ?? null, status: a.status,
       startedAt: a.startedAt, submittedAt: a.submittedAt, completedAt: a.completedAt, activeSeconds: a.activeSeconds, elapsedSeconds: a.elapsedSeconds, released: released(a.assessmentId),
-      scores: ok ? a.results.map(r => ({ competency: compOf[r.competencyId] || { id: r.competencyId, name: 'Competency ' + r.competencyId }, score: Number(r.score), display: formatAverage(Number(r.score)), asked: r.asked, correct: r.correct }))
+      scores: ok ? a.results.map(r => ({ competency: compOf[r.competencyId] || { id: r.competencyId, name: 'Competency ' + r.competencyId }, score: wholeRating(Number(r.score)), display: formatAverage(Number(r.score)), relevant: applies(r.competencyId).relevant, asked: r.asked, correct: r.correct }))
         .sort((x, y) => x.competency.name.localeCompare(y.competency.name)) : [] };
   });
   return {
@@ -377,7 +436,7 @@ export async function personProfile(staffId, { own = false } = {}, tx = db) {
       grade: s.grade?.name || null, station: s.station?.name || null, location: s.station?.location?.name || null, supervisor: s.supervisor ? fullName(s.supervisor) : null },
     config: { version: cfg.version, requiredLevel: cfg.requiredLevel, competentFrom: cfg.competentFrom, proficientFrom: cfg.proficientFrom, moderateGapFrom: cfg.moderateGapFrom, noGapFrom: cfg.noGapFrom },
     counts: { ...resultCounts(combined), overallDisplay: formatAverage(resultCounts(combined).overall) }, completion: completionStats(progress),
-    results, assessments, history, pendingRelease: assessments.filter(a => !a.released && a.completed > 0).length,
+    results, notRelevant, assessments, history, pendingRelease: assessments.filter(a => !a.released && a.completed > 0).length,
   };
 }
 

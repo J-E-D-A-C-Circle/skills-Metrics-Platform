@@ -48,7 +48,8 @@ export const CompetencyInput = z.object({
   code: z.preprocess(blank, z.string().trim().toLowerCase().regex(/^[a-z0-9_.-]{2,30}$/, 'Use 2 to 30 lower-case letters, numbers, dots, dashes or underscores.').nullable().optional()),
   name: name(160), short: z.preprocess(blank, z.string().trim().max(60).nullable().optional()),
   categoryId: z.coerce.number().int().positive(), departmentId: optId,
-  importance: z.coerce.number().int().min(1).max(5), requiredLevel: z.coerce.number().min(0).max(5).multipleOf(0.01),
+  // importance: the old organisation-wide value is OFF (Nov 2026); still accepted from old clients but never used.
+  importance: z.coerce.number().int().min(1).max(5).optional(), requiredLevel: z.coerce.number().int().min(1).max(5),
   skillAreas: z.array(z.string().trim().min(1).max(120)).max(40).default([]), active: z.boolean().optional(),
 });
 export const CompetencyPatch = CompetencyInput.partial();

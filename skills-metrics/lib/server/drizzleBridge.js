@@ -43,6 +43,7 @@ export const MODEL_MAP = {
   supervisorAssignment: { table: schema.supervisorAssignments, queryKey: 'supervisorAssignments', pk: 'id' },
   competencyCategory: { table: schema.competencyCategories, queryKey: 'competencyCategories', pk: 'id' },
   competency: { table: schema.competencies, queryKey: 'competencies', pk: 'id' },
+  skillImportance: { table: schema.skillImportances, queryKey: 'skillImportances', pk: 'id' },
   assessment: { table: schema.assessments, queryKey: 'assessments', pk: 'id' },
   assessmentVersion: { table: schema.assessmentVersions, queryKey: 'assessmentVersions', pk: 'id' },
   assessmentReviewEvent: { table: schema.assessmentReviewEvents, queryKey: 'assessmentReviewEvents', pk: 'id' },

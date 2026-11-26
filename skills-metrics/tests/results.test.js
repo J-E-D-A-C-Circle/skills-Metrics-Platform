@@ -75,12 +75,12 @@ describe('marking answers', () => {
 describe('final results from completed attempts', () => {
   const rows = (...scores) => buildFinalRows(scores.map(s => ({ status: 'COMPLETED', scores: { 10: s } })));
   it.each([
-    [[3], '3.00', 'NOT_COMPETENT', 'MODERATE'],
-    [[3, 5], '4.00', 'COMPETENT', 'MODERATE'],
-    [[3, 4, 5], '4.00', 'COMPETENT', 'MODERATE'],
-    [[4, 4, 5], '4.33', 'COMPETENT', 'MODERATE'],
-    [[5, 5, 5], '5.00', 'PROFICIENT', 'NONE'],
-    [[1, 2, 3], '2.00', 'NOT_COMPETENT', 'CRITICAL'],
+    [[3], '3', 'NOT_COMPETENT', 'MODERATE'],
+    [[3, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[3, 4, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[4, 4, 5], '4', 'COMPETENT', 'MODERATE'],
+    [[5, 5, 5], '5', 'PROFICIENT', 'NONE'],
+    [[1, 2, 3], '2', 'NOT_COMPETENT', 'CRITICAL'],
   ])('attempts %j -> %s %s %s', (scores, avg, comp, gap) => {
     const [r] = rows(...scores);
     expect(formatAverage(r.average)).toBe(avg);
@@ -117,11 +117,12 @@ describe('rebuildFinalResults', () => {
   it('a newly completed attempt updates the final average', async () => {
     const tx = fakeTx({ attempts: [att(1, 'COMPLETED', { 10: 4 }), att(2, 'COMPLETED', { 10: 4 })] });
     await rebuildFinalResults(tx, 1, 1);
-    expect(formatAverage(tx.st.finals[0].average)).toBe('4.00');
+    expect(formatAverage(tx.st.finals[0].average)).toBe('4');
     tx.st.attempts.push(att(3, 'COMPLETED', { 10: 5 }));
     await rebuildFinalResults(tx, 1, 1);
     expect(tx.st.finals).toHaveLength(1);
-    expect(formatAverage(tx.st.finals[0].average)).toBe('4.33');
+    expect(tx.st.finals[0].average).toBeCloseTo(13 / 3, 9); // stored unrounded; shown as a whole rating
+    expect(formatAverage(tx.st.finals[0].average)).toBe('4');
     expect(tx.st.finals[0].attemptsIncluded).toBe(3);
   });
   it("leaves other people's and other assessments' results alone", async () => {
@@ -151,7 +152,8 @@ describe('completeMarkedAttempt', () => {
     expect(scores[11].score).toBe(0);
     expect(tx.st.attempts[0].status).toBe('COMPLETED');
     expect(tx.st.results).toHaveLength(2);
-    expect(tx.st.finals.find(f => f.competencyId === 10)).toMatchObject({ competencyStatus: 'NOT_COMPETENT', gapStatus: 'MODERATE', attemptsIncluded: 1 });
+    // 3 of 4 points = 3.75, a whole rating of 4: Competent, one level short of 5 (Moderate Gap)
+    expect(tx.st.finals.find(f => f.competencyId === 10)).toMatchObject({ competencyStatus: 'COMPETENT', gapStatus: 'MODERATE', attemptsIncluded: 1 });
     expect(tx.st.finals.find(f => f.competencyId === 11)).toMatchObject({ average: 0, gapStatus: 'CRITICAL' });
   });
   it('running it again gives the same results (no duplicate rows)', async () => {

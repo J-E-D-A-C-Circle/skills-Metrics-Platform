@@ -26,10 +26,12 @@ describe('staff input', () => {
     expect(r.status).toBeUndefined();
     expect(r.supervisorId).toBeNull();
   });
-  it('competency levels stay on the 0-5 scale and importance on 1-5', () => {
-    const ok = { name: 'Data Analysis', categoryId: 1, importance: 4, requiredLevel: 4.5 };
+  it('the default expected level is a whole number from 1 to 5; organisation-wide importance is optional', () => {
+    const ok = { name: 'Data Analysis', categoryId: 1, requiredLevel: 4 };
     expect(CompetencyInput.parse(ok).skillAreas).toEqual([]);
     expect(CompetencyInput.safeParse({ ...ok, requiredLevel: 5.5 }).success).toBe(false);
+    expect(CompetencyInput.safeParse({ ...ok, requiredLevel: 4.5 }).success).toBe(false); // whole numbers only
+    expect(CompetencyInput.safeParse({ ...ok, importance: 4 }).success).toBe(true); // old clients may still send it
     expect(CompetencyInput.safeParse({ ...ok, importance: 0 }).success).toBe(false);
     expect(codeFrom('Leadership & Management')).toBe('leadership-management');
   });
